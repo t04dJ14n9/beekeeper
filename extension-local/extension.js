@@ -29,22 +29,22 @@ function activate(context) {
   widgetPath = context.asAbsolutePath('bin/agent-notifier-widget.exe');
   context.subscriptions.push(
     // Called by the host extension. False means the widget did not get the message.
-    vscode.commands.registerCommand('agentNotifier.send', async (message) => (await connected()) && write(message)),
-    vscode.commands.registerCommand('agentNotifier.start', () => {
+    vscode.commands.registerCommand('swarmIt.send', async (message) => (await connected()) && write(message)),
+    vscode.commands.registerCommand('swarmIt.start', () => {
       stopped = false;
       return connected();
     }),
-    vscode.commands.registerCommand('agentNotifier.focusWindow', focusWindow),
+    vscode.commands.registerCommand('swarmIt.focusWindow', focusWindow),
     vscode.workspace.onDidChangeConfiguration((event) => {
-      if (event.affectsConfiguration('agentNotifier')) sendConfig();
+      if (event.affectsConfiguration('swarmIt')) sendConfig();
     }),
   );
   context.subscriptions.push(vscode.window.onDidChangeWindowState(reportFocus));
-  connected();
-  // Lets a hook on this PC start the widget when no VS Code is open.
+  // Lets a hook on this PC start the widget when no VS Code is open, and the widget find VS Code's own Node.js.
   const base = path.join(os.homedir(), '.agent-notifier');
   mkdir(base, { recursive: true, mode: 0o700 })
-    .then(() => writeFile(path.join(base, 'widget.json'), JSON.stringify({ path: widgetPath })));
+    .then(() => writeFile(path.join(base, 'widget.json'), JSON.stringify({ path: widgetPath, node: process.execPath })))
+    .finally(connected);
 }
 
 /** Only the widget can see window handles. This window is in front now, so its handle is the front one. */
@@ -84,7 +84,7 @@ async function connect() {
     if (await open()) return true;
     if (attempt === 0) {
       spawn(widgetPath, { detached: true, stdio: 'ignore' }).on('error', (error) => {
-        vscode.window.showErrorMessage(`Agent Notifier could not start its widget: ${error.message}`);
+        vscode.window.showErrorMessage(`Swarm It could not start its widget: ${error.message}`);
       }).unref();
     }
     await sleep(250);
@@ -139,7 +139,7 @@ function receive(message) {
   if (message.type === 'not raised') return raiseSlowly();
   if (message.type === 'quit') stopped = true;
   // Fails when the host extension is not installed in this window, which is fine.
-  vscode.commands.executeCommand('agentNotifier.host.receive', message).then(undefined, () => {});
+  vscode.commands.executeCommand('swarmIt.host.receive', message).then(undefined, () => {});
 }
 
 function write(message) {
@@ -149,7 +149,7 @@ function write(message) {
 }
 
 function sendConfig() {
-  const { foldAfterSeconds, edge, foldTo } = vscode.workspace.getConfiguration('agentNotifier');
+  const { foldAfterSeconds, edge, foldTo } = vscode.workspace.getConfiguration('swarmIt');
   write({ type: 'config', foldAfterSeconds, edge, foldTo });
 }
 

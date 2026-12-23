@@ -1,4 +1,4 @@
-# Agent Notifier
+# Swarm It: Agent Notifier
 
 One small Windows widget for all your Claude Code, Codex and Cursor CLI sessions, on your PC and over SSH. It tells you when one has finished or needs you, and lets you answer without switching windows.
 
@@ -78,19 +78,19 @@ The widget runs on Windows only. Agents can run on Windows or on Linux over Remo
 
 There is no Marketplace release yet, so [build the packages](#build) first.
 
-You need Node.js on every machine that runs an agent.
+Nothing else is needed: the widget is inside the extension, and the hooks can use the Node.js that comes with VS Code.
 
 1. On the PC, install both: `code --install-extension <file>`.
 2. For each SSH host, open a Remote-SSH window and install the host package there too, with **Extensions: Install from VSIX**.
-3. On each machine, run **Agent Notifier: Install Hooks on This Machine**. It adds them for Claude, and for Codex and Cursor if `~/.codex` or `~/.cursor` exists. In Codex, review and trust them with `/hooks`; until then they do not run. If a tool such as chezmoi manages your Claude settings, add the hooks there instead:
+3. On each machine, run **Swarm It: Install Hooks on This Machine**. It adds them for Claude, and for Codex and Cursor if `~/.codex` or `~/.cursor` exists. In Codex, review and trust them with `/hooks`; until then they do not run. If a tool such as chezmoi manages your Claude settings, add the hooks there instead (on Windows, use `hook.cmd`):
 
 ```json
 {
   "hooks": {
-    "Stop": [{ "hooks": [{ "type": "command", "command": "node \"$HOME/.agent-notifier/hook.js\"", "timeout": 10 }] }],
-    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "node \"$HOME/.agent-notifier/hook.js\"", "timeout": 10 }] }],
-    "SessionEnd": [{ "hooks": [{ "type": "command", "command": "node \"$HOME/.agent-notifier/hook.js\"", "timeout": 10 }] }],
-    "PermissionRequest": [{ "hooks": [{ "type": "command", "command": "node \"$HOME/.agent-notifier/hook.js\"", "timeout": 86400 }] }]
+    "Stop": [{ "hooks": [{ "type": "command", "command": "\"$HOME/.agent-notifier/hook\"", "timeout": 10 }] }],
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "\"$HOME/.agent-notifier/hook\"", "timeout": 10 }] }],
+    "SessionEnd": [{ "hooks": [{ "type": "command", "command": "\"$HOME/.agent-notifier/hook\"", "timeout": 10 }] }],
+    "PermissionRequest": [{ "hooks": [{ "type": "command", "command": "\"$HOME/.agent-notifier/hook\"", "timeout": 86400 }] }]
   }
 }
 ```
@@ -99,7 +99,7 @@ Sessions started before the hooks were added appear in the list but send no card
 
 ## Build
 
-With the [Windows tools](docs/DESIGN.md#set-up-windows) installed:
+With Node.js and the [Windows tools](docs/DESIGN.md#set-up-windows) installed:
 
 ```sh
 cd widget && npm install && npm run build

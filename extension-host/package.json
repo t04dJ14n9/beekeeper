@@ -1,20 +1,20 @@
 {
-  "name": "agent-notifier-host",
-  "displayName": "Agent Notifier (host)",
-  "description": "Reports the Claude, Codex and Cursor CLI sessions on this machine to the Agent Notifier widget and opens their terminals.",
-  "version": "0.3.0",
+  "name": "swarm-it-host",
+  "displayName": "Swarm It: Agent Notifier (host)",
+  "description": "Reports the Claude, Codex and Cursor CLI sessions on this machine to the Swarm It widget and opens their terminals.",
+  "version": "0.4.0",
   "publisher": "t04dj14n9",
   "license": "MIT",
   "icon": "icon.png",
   "categories": ["Other"],
   "keywords": ["claude code", "codex", "cursor", "agent", "notification", "tmux"],
-  "repository": { "type": "git", "url": "https://github.com/t04dJ14n9/agent-notifier.git", "directory": "extension-host" },
+  "repository": { "type": "git", "url": "https://github.com/t04dJ14n9/swarm-it.git", "directory": "extension-host" },
   "engines": { "vscode": "^1.100.0" },
   "extensionKind": ["workspace"],
   "main": "extension.js",
   "activationEvents": ["onStartupFinished"],
   "contributes": {
-    "commands": [{ "command": "agentNotifier.installHooks", "title": "Install Hooks on This Machine", "category": "Agent Notifier" }]
+    "commands": [{ "command": "swarmIt.installHooks", "title": "Install Hooks on This Machine", "category": "Swarm It" }]
   },
   "scripts": {
     "package": "npx --yes @vscode/vsce package"

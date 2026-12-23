@@ -65,7 +65,7 @@ fn listen(app: AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     fs::write(&temporary, endpoint.to_string())?;
     fs::rename(&temporary, dir.join("endpoint.json"))?;
 
-    start_local_reporter(listener.local_addr()?.port(), &token);
+    start_local_reporter(&app, listener.local_addr()?.port(), &token);
     thread::spawn(move || {
         for (number, stream) in listener.incoming().flatten().enumerate() {
             let (app, token) = (app.clone(), token.clone());
@@ -131,26 +131,29 @@ fn answer(app: &AppHandle, number: u64, message: Value) -> std::io::Result<()> {
 }
 
 /// Reports the Claude sessions on this PC, so that they show up with no VS Code open.
-fn start_local_reporter(port: u16, token: &str) {
+fn start_local_reporter(app: &AppHandle, port: u16, token: &str) {
     let Some(script) = std::env::current_exe().ok().map(|exe| exe.with_file_name("standalone.js")) else {
         return;
     };
-    let mut command = Command::new("node");
-    command.arg(script).arg(port.to_string()).env("AGENT_NOTIFIER_TOKEN", token);
-    #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000); // CREATE_NO_WINDOW
-    let _ = command.spawn(); // without Node.js, VS Code still reports
+    let start = |node: &str| {
+        let mut command = Command::new(node);
+        command.arg(&script).arg(port.to_string()).env("AGENT_NOTIFIER_TOKEN", token).env("ELECTRON_RUN_AS_NODE", "1");
+        #[cfg(windows)]
+        std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000); // CREATE_NO_WINDOW
+        command.spawn().is_ok()
+    };
+    // Without an installed Node.js, use the one inside VS Code. The local extension writes down where that is.
+    if !start("node") {
+        let file = app.path().home_dir().map(|home| home.join(".agent-notifier/widget.json"));
+        let text = file.ok().and_then(|file| fs::read_to_string(file).ok()).unwrap_or_default();
+        let paths: Value = serde_json::from_str(&text).unwrap_or_default();
+        paths["node"].as_str().map(start);
+    }
 }
 
 #[cfg(windows)]
 mod native {
     use std::ffi::c_void;
-
-    #[repr(C)]
-    struct LastInput {
-        size: u32,
-        time: u32,
-    }
 
     /// INPUT with its mouse variant.
     #[repr(C)]
@@ -176,11 +179,6 @@ mod native {
         fn IsIconic(window: *mut c_void) -> i32;
         fn ShowWindow(window: *mut c_void, command: i32) -> i32;
         fn GetWindowTextW(window: *mut c_void, text: *mut u16, length: i32) -> i32;
-        fn GetLastInputInfo(info: *mut LastInput) -> i32;
-    }
-    #[link(name = "kernel32")]
-    extern "system" {
-        fn GetTickCount() -> u32;
     }
 
     /// Windows lets only the process with the latest input pass on the foreground. A click on the page goes
@@ -259,16 +257,8 @@ mod native {
         Some(())
     }
 
-    /// Empty when the user has been away for a minute.
     pub fn foreground_title() -> String {
-        unsafe {
-            let mut last = LastInput { size: 8, time: 0 };
-            GetLastInputInfo(&mut last);
-            if GetTickCount().wrapping_sub(last.time) > 60_000 {
-                return String::new();
-            }
-            title(GetForegroundWindow())
-        }
+        title(unsafe { GetForegroundWindow() })
     }
 
     fn title(window: *mut c_void) -> String {

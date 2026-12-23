@@ -1,6 +1,6 @@
 # Design
 
-How Agent Notifier works, what was learned about each agent, and what is still open.
+How Swarm It works, what was learned about each agent, and what is still open.
 
 ## Parts
 
@@ -65,7 +65,7 @@ Every window on one host sees the same files, so the widget must ignore a repeat
 
 The widget listens on a random `127.0.0.1` port and writes `{"port":…,"token":"…"}` to `%LOCALAPPDATA%\agent-notifier\endpoint.json`. The first line on a connection must be `{"type":"hello","token":"…"}`, within 5 seconds.
 
-The two extensions call each other with VS Code commands. The host extension sends with `agentNotifier.send(message)`, which returns whether the widget got it. It must register `agentNotifier.host.receive(message)` for the replies.
+The two extensions call each other with VS Code commands. The host extension sends with `swarmIt.send(message)`, which returns whether the widget got it. It must register `swarmIt.host.receive(message)` for the replies.
 
 ### Queue and viewing
 
@@ -77,7 +77,7 @@ The widget keeps the queue: questions and permissions first, then finished sessi
 
 The host extension reports a session as viewed only when all of these hold. If unsure it reports none, since an extra card is better than a missed question.
 
-1. `window.state` has both `focused` and `active`.
+1. `window.state` has `focused`. It ignores `active`, which turns false after a minute without input: watching a long run is still viewing, and after a break the result is still on screen.
 2. The session runs in `window.activeTerminal`. VS Code keeps that set while the user types in a file, so typing in an editor cancels it, until the user switches terminals or prompts the session.
 3. In tmux, its pane is the active one for that terminal's own client. The `focused` client flag is no help while `focus-events` is off: it is then always set.
 
@@ -86,6 +86,14 @@ For a plain terminal, the widget compares the title of the foreground window wit
 ### Local and remote together
 
 `host` tells machines apart. In a local window VS Code runs the host extension on Windows, next to `standalone.js`. Both report the same items, and the widget ignores repeats.
+
+### Node.js
+
+The hooks run `~/.agent-notifier/hook` (`hook.cmd` on Windows). Each start of the host extension rewrites this launcher, because VS Code's own Node.js moves with every update, and Codex distrusts a hook whose command changes. The folder keeps its old name for the same reason.
+
+- **Linux:** VS Code's Node.js first, then one on `PATH`.
+- **Windows:** one on `PATH` first, then `Code.exe` with `ELECTRON_RUN_AS_NODE`. A waiting hook would otherwise keep `Code.exe` in use during a VS Code update. The widget starts `standalone.js` the same way.
+- PowerShell cannot run a quoted path without `&`, so on Windows the path is quoted only if it has a space.
 
 ### Security
 

@@ -9,6 +9,8 @@ const os = require('node:os');
 const path = require('node:path');
 const core = require('./core.js');
 
+delete process.env.ELECTRON_RUN_AS_NODE; // set by the launcher, and not meant for the widget
+
 const APPS = { 'codex-tui': 'cli', codex_vscode: 'vscode', 'Codex Desktop': 'desktop' };
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -51,7 +53,7 @@ async function main() {
     if (answer) {
       const decision = answer.type === 'answer'
         ? { behavior: 'allow', updatedInput: { ...toolInput, answers: answer.answers } }
-        : answer.allow ? { behavior: 'allow' } : { behavior: 'deny', message: 'The user denied this in Agent Notifier.' };
+        : answer.allow ? { behavior: 'allow' } : { behavior: 'deny', message: 'The user denied this in Swarm It.' };
       console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision } }));
       return;
     }
@@ -97,7 +99,7 @@ async function codex(input) {
   while (someoneListens() || Date.now() - started < 10_000) {
     const answer = core.readJson(path.join(core.ITEMS, `${item.id}.answer`));
     if (answer?.type === 'decision') {
-      const decision = answer.allow ? { behavior: 'allow' } : { behavior: 'deny', message: 'The user denied this in Agent Notifier.' };
+      const decision = answer.allow ? { behavior: 'allow' } : { behavior: 'deny', message: 'The user denied this in Swarm It.' };
       console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision } }));
     }
     if (answer?.type === 'seen') onlyOpen();

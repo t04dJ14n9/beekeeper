@@ -249,7 +249,7 @@ function update() {
   invoke('set_tray', {
     visible: config.foldTo !== 'edge',
     ...drawIcon(count, waiting > 0),
-    tooltip: `Agent Notifier: ${waiting} waiting, ${count - waiting} finished`,
+    tooltip: `Swarm It: ${waiting} waiting, ${count - waiting} finished`,
   });
   return placed;
 }

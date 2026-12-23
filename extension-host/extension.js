@@ -14,6 +14,8 @@ const parents = new Map(); // process -> itself and its parents, which never cha
 
 const CURSOR_EVENTS = ['sessionStart', 'beforeSubmitPrompt', 'afterAgentResponse', 'stop', 'sessionEnd'];
 
+const windows = process.platform === 'win32';
+
 let reporter;
 let editorUsedAt = 0;
 let terminalUsedAt = 0;
@@ -22,13 +24,14 @@ let viewing; // session id last reported, or null
 function activate(context) {
   reporter = new core.Reporter(async (message) => {
     try {
-      return await vscode.commands.executeCommand('agentNotifier.send', message);
+      return await vscode.commands.executeCommand('swarmIt.send', message);
     } catch {
       return false; // the local extension is not installed or not ready
     }
   });
   // A stable path for the hooks, since the extension's own folder changes with each version.
   for (const name of ['core.js', 'hook.js']) fs.copyFileSync(context.asAbsolutePath(name), path.join(core.BASE, name));
+  writeLauncher();
 
   const timer = setInterval(update, 500);
   const inEditor = (event) => {
@@ -36,8 +39,8 @@ function activate(context) {
   };
   context.subscriptions.push(
     { dispose: () => clearInterval(timer) },
-    vscode.commands.registerCommand('agentNotifier.host.receive', receive),
-    vscode.commands.registerCommand('agentNotifier.installHooks', installHooks),
+    vscode.commands.registerCommand('swarmIt.host.receive', receive),
+    vscode.commands.registerCommand('swarmIt.installHooks', installHooks),
     vscode.window.onDidChangeTextEditorSelection(inEditor),
     vscode.window.onDidChangeActiveTerminal(() => (terminalUsedAt = Date.now())),
     vscode.window.onDidOpenTerminal(() => (terminalUsedAt = Date.now())),
@@ -59,8 +62,7 @@ async function update() {
 
 /** The Codex panel may show any of its threads, so being in its window is enough to stop holding their prompts. */
 async function letCodexAsk(onScreen) {
-  const { focused, active } = vscode.window.state;
-  if (!focused || !active) return;
+  if (!vscode.window.state.focused) return;
   const here = [onScreen];
   for (const s of core.readSessions()) if (s.app === 'vscode' && (await parentsOf(s.pid)).includes(process.pid)) here.push(s.sessionId);
   core.letCodexAsk((item) => here.includes(item.sessionId));
@@ -74,8 +76,7 @@ function receive(message) {
 
 /** The session the user is looking at in this window. Unsure means none: an extra card beats a missed one. */
 async function sessionOnScreen() {
-  const { focused, active } = vscode.window.state;
-  if (!focused || !active) return undefined;
+  if (!vscode.window.state.focused) return undefined;
   const sessions = core.readSessions();
 
   const input = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
@@ -173,7 +174,7 @@ function claim(sessionId) {
   return true;
 }
 
-const focusWindow = () => vscode.commands.executeCommand('agentNotifier.focusWindow').then(undefined, () => {});
+const focusWindow = () => vscode.commands.executeCommand('swarmIt.focusWindow').then(undefined, () => {});
 
 /** Each output line, split at spaces. The last field may contain spaces, as session names can. */
 async function tmux(command, ...args) {
@@ -202,6 +203,38 @@ async function parentsOf(pid) {
   return parents.get(pid);
 }
 
+/** What the hooks run. Its path never changes, while VS Code's own Node.js moves with every update. */
+function writeLauncher() {
+  const node = process.execPath;
+  if (windows) {
+    // An installed Node.js comes first here, since a waiting hook would keep Code.exe in use during an update.
+    fs.writeFileSync(path.join(core.BASE, 'hook.cmd'), [
+      '@echo off',
+      'for %%N in (node.exe) do if not "%%~$PATH:N"=="" (',
+      '  node "%~dp0hook.js" %*',
+      '  exit /b',
+      ')',
+      'set ELECTRON_RUN_AS_NODE=1',
+      `"${node.replaceAll('%', '%%')}" "%~dp0hook.js" %*`,
+      '',
+    ].join('\r\n'));
+    return;
+  }
+  const launcher = path.join(core.BASE, 'hook');
+  fs.writeFileSync(`${launcher}.${process.pid}`, `#!/bin/sh
+node='${node.replaceAll("'", "'\\''")}'
+[ -x "$node" ] || node=$(command -v node) || exit 0
+ELECTRON_RUN_AS_NODE=1 exec "$node" "\${0%/*}/hook.js" "$@"
+`, { mode: 0o700 });
+  fs.renameSync(`${launcher}.${process.pid}`, launcher); // a hook may be starting right now
+}
+
+/** Forward slashes work in Git Bash, cmd and PowerShell alike. PowerShell cannot run a quoted path. */
+function hookCommand(argument) {
+  const command = path.join(core.BASE, windows ? 'hook.cmd' : 'hook').replaceAll('\\', '/');
+  return (windows && !command.includes(' ') ? command : `"${command}"`) + argument;
+}
+
 async function installHooks() {
   const home = os.homedir();
   const files = [[path.join(process.env.CLAUDE_CONFIG_DIR ?? path.join(home, '.claude'), 'settings.json'), CLAUDE_EVENTS, '']];
@@ -210,7 +243,7 @@ async function installHooks() {
   const cursorHome = path.join(home, '.cursor');
   if (fs.existsSync(cursorHome)) files.push([path.join(cursorHome, 'hooks.json'), CURSOR_EVENTS, ' cursor']);
   const answer = await vscode.window.showInformationMessage(
-    `Add Agent Notifier's hooks to ${files.map(([file]) => file).join(' and ')} on ${core.HOST}?`,
+    `Add Swarm It's hooks to ${files.map(([file]) => file).join(' and ')} on ${core.HOST}?`,
     { modal: true, detail: 'Your other hooks stay, and a backup is saved next to each file. If a tool such as chezmoi manages these files, add the hooks there instead.' },
     'Add Hooks',
   );
@@ -224,21 +257,22 @@ function addHooks(file, events, argument) {
   const settings = JSON.parse(text); // if this fails, VS Code shows the error and this file is not written
   settings.hooks ??= {};
   if (events === CURSOR_EVENTS) settings.version ??= 1;
-  const command = `node "${path.join(core.BASE, 'hook.js').replaceAll('\\', '/')}"${argument}`;
+  const command = hookCommand(argument);
+  const isOurs = (hook) => /[\\/]\.agent-notifier[\\/]hook\b/.test(hook.command); // also as added by earlier versions
   if (events === CURSOR_EVENTS) { // no groups, unlike the other two
     for (const event of events) {
       const hooks = (settings.hooks[event] ??= []);
-      if (!hooks.some((hook) => hook.command === command)) hooks.push({ command, timeout: 10 });
+      if (!hooks.some(isOurs)) hooks.push({ command, timeout: 10 });
     }
   } else for (const [event, timeout] of Object.entries(events)) {
     const groups = (settings.hooks[event] ??= []);
-    if (groups.some((group) => group.hooks?.some((hook) => hook.command === command))) continue;
+    if (groups.some((group) => group.hooks?.some(isOurs))) continue;
     const hook = { type: 'command', command, timeout };
     // Codex shows this instead of its own prompt while the hook waits.
-    if (argument && event === 'PermissionRequest') hook.statusMessage = 'Waiting for Agent Notifier. Dismiss its card to answer here';
+    if (argument && event === 'PermissionRequest') hook.statusMessage = 'Waiting for Swarm It. Dismiss its card to answer here';
     groups.push({ hooks: [hook] });
   }
-  if (text !== '{}') fs.writeFileSync(`${file}.agent-notifier-backup`, text, { mode: 0o600 });
+  if (text !== '{}') fs.writeFileSync(`${file}.swarm-it-backup`, text, { mode: 0o600 });
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify(settings, null, 2) + '\n', { mode: 0o600 });
 }

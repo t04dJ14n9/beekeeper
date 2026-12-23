@@ -1,33 +1,33 @@
 {
-  "name": "agent-notifier-local",
-  "displayName": "Agent Notifier (local)",
-  "description": "Starts the Agent Notifier widget and passes messages between it and VS Code.",
-  "version": "0.3.0",
+  "name": "swarm-it",
+  "displayName": "Swarm It: Agent Notifier",
+  "description": "See and answer all your Claude Code, Codex and Cursor CLI sessions in one small Windows widget.",
+  "version": "0.4.0",
   "publisher": "t04dj14n9",
   "license": "MIT",
   "icon": "icon.png",
   "categories": ["Other"],
   "keywords": ["claude code", "codex", "cursor", "agent", "notification", "tmux"],
-  "repository": { "type": "git", "url": "https://github.com/t04dJ14n9/agent-notifier.git", "directory": "extension-local" },
+  "repository": { "type": "git", "url": "https://github.com/t04dJ14n9/swarm-it.git", "directory": "extension-local" },
   "engines": { "vscode": "^1.100.0" },
   "os": ["win32"],
   "extensionKind": ["ui"],
   "main": "extension.js",
-  "activationEvents": ["onStartupFinished", "onCommand:agentNotifier.send"],
+  "activationEvents": ["onStartupFinished", "onCommand:swarmIt.send"],
   "contributes": {
-    "commands": [{ "command": "agentNotifier.start", "title": "Start Widget", "category": "Agent Notifier" }],
+    "commands": [{ "command": "swarmIt.start", "title": "Start Widget", "category": "Swarm It" }],
     "configuration": {
-      "title": "Agent Notifier",
+      "title": "Swarm It",
       "properties": {
-        "agentNotifier.foldAfterSeconds": {
+        "swarmIt.foldAfterSeconds": {
           "type": "number", "default": 10, "minimum": 1, "scope": "application",
           "description": "Fold the cards after this many seconds."
         },
-        "agentNotifier.edge": {
+        "swarmIt.edge": {
           "type": "string", "enum": ["right", "left"], "default": "right", "scope": "application",
           "description": "Side of the screen for the cards and the folded tab."
         },
-        "agentNotifier.foldTo": {
+        "swarmIt.foldTo": {
           "type": "string", "enum": ["both", "edge", "tray"], "default": "both", "scope": "application",
           "description": "Where folded cards go: a tab at the edge of the screen, the tray icon, or both."
         }
