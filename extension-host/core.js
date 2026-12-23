@@ -169,7 +169,7 @@ class Reporter {
         if (!items.some((item) => item.id === id) && (await this.send({ type: 'withdraw', host: HOST, id }))) this.sent.delete(id);
       }
       const sessions = readSessions().map((s) => ({
-        sessionId: s.sessionId, name: s.name ?? path.basename(s.cwd), project: path.basename(s.cwd), status: s.status, agent: s.agent, app: s.app,
+        sessionId: s.sessionId, name: s.name ?? path.basename(s.cwd), project: path.basename(s.cwd), status: s.status, agent: s.agent, app: s.app, pid: s.pid,
       }));
       const text = JSON.stringify(sessions);
       if (text !== this.sentSessions && (await this.send({ type: 'sessions', host: HOST, sessions }))) this.sentSessions = text;

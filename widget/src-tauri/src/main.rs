@@ -153,7 +153,7 @@ fn start_local_reporter(app: &AppHandle, port: u16, token: &str) {
 
 #[cfg(windows)]
 mod native {
-    use std::ffi::c_void;
+    use std::{collections::HashMap, ffi::c_void};
 
     /// INPUT with its mouse variant.
     #[repr(C)]
@@ -203,19 +203,23 @@ mod native {
         belongs_to(window, process).then_some(window as u64)
     }
 
-    /// The only window of this process with this folder in its title, as in `file - folder - Visual Studio Code`.
-    fn find(process: Option<u64>, folder: &str) -> Option<*mut c_void> {
+    fn windows_of(process: Option<u64>) -> Vec<*mut c_void> {
         extern "system" fn add(window: *mut c_void, all: isize) -> i32 {
             unsafe { (*(all as *mut Vec<*mut c_void>)).push(window) };
             1
         }
         let mut all: Vec<*mut c_void> = Vec::new();
         unsafe { EnumWindows(add, &mut all as *mut _ as isize) };
+        all.retain(|&window| belongs_to(window, process) && unsafe { IsWindowVisible(window) } != 0);
+        all
+    }
+
+    /// The only window of this process with this folder in its title, as in `file - folder - Visual Studio Code`.
+    fn find(process: Option<u64>, folder: &str) -> Option<*mut c_void> {
+        let mut all = windows_of(process);
         all.retain(|&window| {
             let title = title(window);
-            let visible = unsafe { IsWindowVisible(window) } != 0;
-            let named = title.contains(&format!(" - {folder} - ")) || title.starts_with(&format!("{folder} - "));
-            visible && named && belongs_to(window, process)
+            title.contains(&format!(" - {folder} - ")) || title.starts_with(&format!("{folder} - "))
         });
         if folder.is_empty() || all.len() != 1 { None } else { all.pop() }
     }
@@ -225,6 +229,10 @@ mod native {
         let Some(window) = known.or_else(|| find(process, folder)) else {
             return false;
         };
+        bring_forward(window)
+    }
+
+    fn bring_forward(window: *mut c_void) -> bool {
         let_others_come_forward();
         unsafe {
             if IsIconic(window) != 0 {
@@ -232,6 +240,71 @@ mod native {
             }
             SetForegroundWindow(window) != 0
         }
+    }
+
+    /// Raises the terminal window this process runs in, and selects its tab in Windows Terminal.
+    /// VS Code's own terminals are left to the extension.
+    pub fn raise_terminal(process: u32, name: &str) -> Option<()> {
+        let processes = processes().ok()?;
+        let mut id = process;
+        let windows = loop {
+            let (parent, program) = processes.get(&id)?;
+            if ["code.exe", "code - insiders.exe", "cursor.exe", "explorer.exe"].contains(&program.as_str()) {
+                return None;
+            }
+            // A classic console window counts as its shell's.
+            let mut windows = windows_of(Some(id.into()));
+            windows.retain(|&window| !title(window).is_empty());
+            if !windows.is_empty() {
+                break windows;
+            }
+            id = *parent;
+        };
+        let shown = windows.iter().find(|&&window| title(window).ends_with(name));
+        let window = shown.or_else(|| windows.iter().find(|&&window| select_tab(window, name).is_ok()));
+        bring_forward(*window.unwrap_or(&windows[0])).then_some(())
+    }
+
+    /// Every process with its parent and its program in lower case.
+    fn processes() -> windows::core::Result<HashMap<u32, (u32, String)>> {
+        use windows::Win32::{Foundation::CloseHandle, System::Diagnostics::ToolHelp::*};
+        let mut all = HashMap::new();
+        let mut entry = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        unsafe {
+            let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)?;
+            let mut more = Process32FirstW(snapshot, &mut entry);
+            while more.is_ok() {
+                let length = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(0);
+                let program = String::from_utf16_lossy(&entry.szExeFile[..length]).to_lowercase();
+                // Process 0 is its own parent, so leave it out: a climb must end.
+                if entry.th32ProcessID != 0 {
+                    all.insert(entry.th32ProcessID, (entry.th32ParentProcessID, program));
+                }
+                more = Process32NextW(snapshot, &mut entry);
+            }
+            CloseHandle(snapshot)?;
+        }
+        Ok(all)
+    }
+
+    fn select_tab(window: *mut c_void, name: &str) -> windows::core::Result<()> {
+        use windows::Win32::{Foundation::HWND, System::Com::*, System::Variant::VARIANT, UI::Accessibility::*};
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED); // fails harmlessly if already done
+            let automation: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)?;
+            let is_tab = automation
+                .CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(UIA_TabItemControlTypeId.0))?;
+            let tabs = automation.ElementFromHandle(HWND(window))?.FindAll(TreeScope_Descendants, &is_tab)?;
+            for i in 0..tabs.Length()? {
+                let tab = tabs.GetElement(i)?;
+                if tab.CurrentName()?.to_string().ends_with(name) {
+                    return tab
+                        .GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId)?
+                        .Select();
+                }
+            }
+        }
+        Err(windows::core::Error::empty())
     }
 
     /// Windows hides a new tray icon behind the ^ button. Show it, unless the user has chosen already.
@@ -277,6 +350,9 @@ mod native {
     pub fn raise(_: Option<u64>, _: Option<u64>, _: &str) -> bool {
         false
     }
+    pub fn raise_terminal(_: u32, _: &str) -> Option<()> {
+        None
+    }
     pub fn show_tray_icon() -> Option<()> {
         None
     }
@@ -291,6 +367,12 @@ fn open_codex_thread(id: String) {
     if id.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
         let _ = Command::new("explorer").arg(format!("codex://threads/{id}")).spawn();
     }
+}
+
+/// Opens a session of this PC that runs in a plain terminal.
+#[tauri::command(async)]
+fn raise_terminal(process: u32, name: String) {
+    native::raise_terminal(process, &name);
 }
 
 #[tauri::command]
@@ -373,7 +455,7 @@ fn main() {
     tauri::Builder::default()
         .manage(Clients::default())
         .manage(View::default())
-        .invoke_handler(tauri::generate_handler![ready, foreground_title, open_codex_thread, send, show, hide, set_tray])
+        .invoke_handler(tauri::generate_handler![ready, foreground_title, open_codex_thread, raise_terminal, send, show, hide, set_tray])
         .setup(|app| {
             let Ok(lock) = lock(app.handle()) else {
                 std::process::exit(0);

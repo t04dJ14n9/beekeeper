@@ -116,10 +116,11 @@ function openButton(key, keep) {
   return button;
 }
 
-// No VS Code window can show a thread of the Codex desktop app.
+// What VS Code cannot open: threads of the Codex desktop app, and this PC's plain terminals.
 function openInApp({ host, sessionId }) {
   const session = [...reports.values()].filter((r) => r.host === host).flatMap((r) => r.sessions).find((s) => s.sessionId === sessionId);
   if (session?.app === 'desktop') invoke('open_codex_thread', { id: sessionId });
+  else if (session?.pid && host === localHost) invoke('raise_terminal', { process: session.pid, name: session.name });
 }
 
 function finished(key, message) {

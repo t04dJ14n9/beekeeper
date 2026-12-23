@@ -132,12 +132,14 @@ async function reveal(sessionId) {
     return;
   }
   if (session.app === 'desktop') return; // the widget opens it
-  const terminals = await Promise.all(vscode.window.terminals.map(async (terminal) => ({ terminal, shell: await shellOf(terminal) })));
+  const terminals = vscode.window.terminals.map((terminal) => ({ terminal, shell: shellOf(terminal) }));
   const show = async (shells) => {
-    const found = terminals.find(({ shell }) => shells.includes(shell));
-    if (!found) return false;
+    // Take the first match: a restored terminal may never tell its process.
+    const matches = terminals.map(async ({ terminal, shell }) => (shells.includes(await shell) ? terminal : Promise.reject()));
+    const terminal = await Promise.any(matches).catch(() => undefined);
+    if (!terminal) return false;
     await focusWindow();
-    found.terminal.show();
+    terminal.show();
     return true;
   };
   const places = (await tmux('list-panes', '-a', '-F', '#{pane_pid} #{pane_id} #{window_id} #{session_name}'))

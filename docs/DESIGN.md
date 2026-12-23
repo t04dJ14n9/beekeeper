@@ -28,7 +28,6 @@ graph LR
 - **`extension-host/extension.js`** (`extensionKind: ["workspace"]`): the reporter, plus what only VS Code knows: which session is on screen, and how to open one.
 - **`extension-local/`** (`extensionKind: ["ui"]`): starts one widget for all windows, relays messages and raises its window. VS Code routes `executeCommand` between the two sides, so no extra SSH tunnel is needed.
 - **`widget/`:** a Tauri 2 app shipped inside the local extension. The page holds all state. Rust handles the window, tray and socket.
-- **`extension-host/focus.ps1`:** raises a plain terminal's window and selects its Windows Terminal tab.
 
 ### Messages
 
@@ -150,8 +149,9 @@ Source: [Claude Code hooks](https://code.claude.com/docs/en/hooks).
 2. **Terminal in VS Code:** match the parents of Claude's process with `terminal.processId`. VS Code never answers for a restored terminal whose process is gone, so don't wait forever.
 3. **Claude chat tab:** `claude-vscode.editor.open` with the session ID, in the window whose extension host started that Claude. **Not tested.**
 4. **Raising a VS Code window:** the widget does it, in about 10 ms. Each window's extension reports when it has focus, and the widget answers with the handle of the window in front. A window not focused yet is found by its folder in the title. The last resort, `raise.ps1`, runs `Code.exe --folder-uri <uri>` as `code <folder>` does. It takes 1 to 2 seconds, and Windows refuses it if the user clicks or types meanwhile.
-5. **Windows focus rules:** only the process with the latest input may take or pass on the foreground, and a click on the page goes to WebView2's process. Sending an empty mouse event first solves this.
-6. **Codex panel:** `vscode.openWith` with `openai-codex://route/local/<session id>` and the editor `chatgpt.conversationEditor`. Undocumented. **Codex desktop app:** the widget opens `codex://threads/<session id>`. Not tested.
+5. **Plain terminal on the PC:** the widget climbs from the agent's process to the first parent with a window, picks the Windows Terminal tab by name, and raises it. This took 20 to 120 ms. The PowerShell script it replaced took a second.
+6. **Windows focus rules:** only the process with the latest input may take or pass on the foreground, and a click on the page goes to WebView2's process. Sending an empty mouse event first solves this.
+7. **Codex panel:** `vscode.openWith` with `openai-codex://route/local/<session id>` and the editor `chatgpt.conversationEditor`. Undocumented. **Codex desktop app:** the widget opens `codex://threads/<session id>`. Not tested.
 
 ## Codex
 
