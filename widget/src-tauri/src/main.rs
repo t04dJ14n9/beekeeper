@@ -484,8 +484,26 @@ mod native {
     pub fn raise(_: Option<u64>, _: Option<u64>, _: &str) -> bool {
         false
     }
-    /// Brings forward the Mac app whose terminal this process runs in. Picking its window or tab would need the
-    /// user's permission to control that app. VS Code's own terminals are left to the extension.
+    /// Selects the tab of Terminal with this tty and brings its window forward.
+    const SELECT_TAB: &str = r#"on run {wanted}
+        tell application "Terminal"
+            repeat with w in windows
+                repeat with t in tabs of w
+                    if tty of t is wanted then
+                        set selected of t to true
+                        set miniaturized of w to false
+                        set index of w to 1
+                        activate
+                        return
+                    end if
+                end repeat
+            end repeat
+        end tell
+        error "not found"
+    end run"#;
+
+    /// Brings forward the Mac app whose terminal this process runs in, and in Terminal its tab. For that macOS asks the
+    /// user once. If they decline, only the app comes forward. VS Code's own terminals are left to the extension.
     pub fn raise_terminal(process: u32, _: &str) -> Option<()> {
         let output = Command::new("ps").args(["-axo", "pid=,ppid=,comm="]).output().ok()?;
         let text = String::from_utf8_lossy(&output.stdout);
@@ -509,7 +527,15 @@ mod native {
         if ["Visual Studio Code.app", "Visual Studio Code - Insiders.app", "Cursor.app"].iter().any(|name| app.ends_with(name)) {
             return None;
         }
-        Command::new("open").arg(app).status().ok()?.success().then_some(())
+        let succeeds = |command: &mut Command| command.output().is_ok_and(|output| output.status.success());
+        if app.ends_with("/Terminal.app") {
+            let output = Command::new("ps").args(["-o", "tty=", "-p", &process.to_string()]).output().ok()?;
+            let tty = format!("/dev/{}", String::from_utf8_lossy(&output.stdout).trim());
+            if succeeds(Command::new("osascript").args(["-e", SELECT_TAB, &tty])) {
+                return Some(());
+            }
+        }
+        succeeds(Command::new("open").arg(app)).then_some(())
     }
     pub fn show_tray_icon() -> Option<()> {
         None
@@ -531,10 +557,10 @@ fn open_codex_thread(id: String) {
     }
 }
 
-/// Opens a session of this PC that runs in a plain terminal.
+/// Opens a session of this PC that runs in a plain terminal. False if it runs in none.
 #[tauri::command(async)]
-fn raise_terminal(process: u32, name: String) {
-    native::raise_terminal(process, &name);
+fn raise_terminal(process: u32, name: String) -> bool {
+    native::raise_terminal(process, &name).is_some()
 }
 
 #[tauri::command]
@@ -589,18 +615,21 @@ fn behave_like_a_panel(window: &WebviewWindow) -> tauri::Result<()> {
 fn place(window: &WebviewWindow, _tab: bool, height: f64, _left: bool) -> tauri::Result<()> {
     const GAP: f64 = 6.0;
     // The right end of the icon: the left one moves with the number beside it.
-    let icon = window.app_handle().tray_by_id("tray").and_then(|tray| tray.rect().ok()?).map(|rect| {
-        let (position, size) = (rect.position.to_physical::<f64>(1.0), rect.size.to_physical::<f64>(1.0));
-        (position.x + size.width, position.y + size.height / 2.0)
+    let icon = window.app_handle().tray_by_id("tray").and_then(|tray| {
+        let rect = tray.rect().ok()??;
+        // The rectangle is scaled like the monitor the icon is on, so take that out again.
+        let scale = tray.with_inner_tray_icon(|tray| unsafe {
+            use objc2::{msg_send, runtime::AnyObject};
+            let button: *mut AnyObject = msg_send![&*tray.ns_status_item()?, button];
+            let window: *mut AnyObject = msg_send![button, window];
+            Some(msg_send![window, backingScaleFactor])
+        });
+        let scale: f64 = scale.ok()??;
+        let (position, size) = (rect.position.to_logical::<f64>(scale), rect.size.to_logical::<f64>(scale));
+        Some((position.x + size.width, position.y + size.height / 2.0))
     });
-    let monitors = window.available_monitors()?;
-    let under_icon = icon.and_then(|(right, y)| {
-        let holds = |start: i32, length: u32, at: f64| (start as f64..=start as f64 + length as f64).contains(&at);
-        let monitor = monitors.iter().find(|m| {
-            holds(m.position().x, m.size().width, right) && holds(m.position().y, m.size().height, y)
-        })?;
-        Some((monitor.clone(), right))
-    });
+    // On a Mac this takes points, not pixels.
+    let under_icon = icon.and_then(|(right, y)| Some((window.monitor_from_point(right, y).ok()??, right)));
     // The menu bar hides icons it has no room for.
     let Some((monitor, right)) = under_icon.or(window.primary_monitor()?.map(|m| (m, f64::MAX))) else {
         return Ok(());
@@ -609,7 +638,7 @@ fn place(window: &WebviewWindow, _tab: bool, height: f64, _left: bool) -> tauri:
     let area = monitor.work_area();
     let (left, top) = (area.position.x as f64 / scale, area.position.y as f64 / scale);
     let (width, limit) = (area.size.width as f64 / scale, area.size.height as f64 / scale * 0.8);
-    let x = (right / scale - PANEL_WIDTH).clamp(left + MARGIN, left + width - PANEL_WIDTH - MARGIN);
+    let x = (right - PANEL_WIDTH).clamp(left + MARGIN, left + width - PANEL_WIDTH - MARGIN);
     // Once shown it stays put, since the icon shifts for a moment whenever its number changes.
     let position = if window.is_visible()? {
         window.outer_position()?.to_logical(window.scale_factor()?)
@@ -688,7 +717,10 @@ fn main() {
     let builder = tauri::Builder::default();
     // A hook may start it at any time, and that must not take the focus.
     #[cfg(target_os = "macos")]
-    let builder = builder.activate_ignoring_other_apps(false);
+    let builder = builder
+        .activate_ignoring_other_apps(false)
+        // Tauri would load the page again, without its cards. A new widget gets them sent again.
+        .on_web_content_process_terminate(|webview| webview.app_handle().exit(1));
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut app = builder
         .manage(Clients::default())
@@ -735,8 +767,11 @@ fn main() {
                     if event.id() != "quit" {
                         return standalone::on_menu(event.id().as_ref());
                     }
-                    // Tells the extensions not to start it again.
+                    // Tells the extensions not to start it again. Without this file the hooks don't either.
                     send(json!({ "type": "quit" }), app.state());
+                    if let (false, Some(folder)) = (standalone::is_on(), standalone::folder()) {
+                        let _ = fs::remove_file(folder.join("widget.json"));
+                    }
                     app.exit(0);
                 })
                 .on_tray_icon_event(|tray, event| {

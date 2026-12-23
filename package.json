@@ -2,7 +2,8 @@
   "name": "beekeeper-repo",
   "private": true,
   "scripts": {
-    "build": "tsc -p extension-host && tsc -p extension-local"
+    "build": "tsc -p extension-host && tsc -p extension-local",
+    "test": "npm run build && node --test"
   },
   "devDependencies": {
     "@types/node": "^20.19.0",

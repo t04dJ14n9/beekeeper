@@ -1,5 +1,6 @@
 // Puts the hooks in place, for the host extension and for the standalone widget.
 // Usage by the widget: node install.js check|add <path of the widget>
+// VS Code runs `install.js remove` after the extension was uninstalled.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,8 +10,9 @@ type Events = Record<string, number> | string[]; // with seconds, or for Cursor 
 interface Hook { type?: string; command: string; timeout?: number; statusMessage?: string }
 interface Group { hooks?: Hook[] }
 
-const CLAUDE_EVENTS = { Stop: 10, UserPromptSubmit: 10, SessionEnd: 10, PermissionRequest: 86400 }; // seconds
-const CODEX_EVENTS = { ...CLAUDE_EVENTS, SessionStart: 10, SessionEnd: 3, Interrupt: 3 }; // 3 is the most Codex allows for these two
+const COMMON_EVENTS = { Stop: 10, UserPromptSubmit: 10, SessionEnd: 10, PermissionRequest: 86400 }; // seconds
+const CLAUDE_EVENTS = { ...COMMON_EVENTS, StopFailure: 10 };
+const CODEX_EVENTS = { ...COMMON_EVENTS, SessionStart: 10, SessionEnd: 3, Interrupt: 3 }; // 3 is the most Codex allows for these two
 const CURSOR_EVENTS = ['sessionStart', 'beforeSubmitPrompt', 'afterAgentResponse', 'stop', 'sessionEnd'];
 
 const windows = process.platform === 'win32';
@@ -22,21 +24,24 @@ function writeLauncher(): void {
     // An installed Node.js comes first here, since a waiting hook would keep Code.exe in use during an update.
     fs.writeFileSync(path.join(core.BASE, 'hook.cmd'), [
       '@echo off',
+      'cd /d "%~dp0"', // the agent's folder may hold a node.exe of its own
       'for %%N in (node.exe) do if not "%%~$PATH:N"=="" (',
       '  node "%~dp0hook.js" %*',
       '  exit /b',
       ')',
       'set ELECTRON_RUN_AS_NODE=1',
-      `"${node.replaceAll('%', '%%')}" "%~dp0hook.js" %*`,
+      // cmd reads this file in an old code page, so let it fill in the part with the user's name.
+      `"${node.replace(/%/g, '%%').replace(process.env.LOCALAPPDATA ?? '\0', '%LOCALAPPDATA%')}" "%~dp0hook.js" %*`,
       '',
     ].join('\r\n'));
     return;
   }
   const launcher = path.join(core.BASE, 'hook');
   fs.writeFileSync(`${launcher}.${process.pid}`, `#!/bin/sh
-node='${node.replaceAll("'", "'\\''")}'
+cd "\${0%/*}" || exit 0
+node='${node.replace(/'/g, "'\\''")}'
 [ -x "$node" ] || node=$(command -v node) || exit 0
-ELECTRON_RUN_AS_NODE=1 exec "$node" "\${0%/*}/hook.js" "$@"
+ELECTRON_RUN_AS_NODE=1 exec "$node" ./hook.js "$@"
 `, { mode: 0o700 });
   fs.renameSync(`${launcher}.${process.pid}`, launcher); // a hook may be starting right now
 }
@@ -50,7 +55,7 @@ export function writeScripts(): void {
 
 /** Forward slashes work in Git Bash, cmd and PowerShell alike. PowerShell cannot run a quoted path. */
 function hookCommand(argument: string): string {
-  const command = path.join(core.BASE, windows ? 'hook.cmd' : 'hook').replaceAll('\\', '/');
+  const command = path.join(core.BASE, windows ? 'hook.cmd' : 'hook').replace(/\\/g, '/');
   return (windows && !command.includes(' ') ? command : `"${command}"`) + argument;
 }
 
@@ -65,13 +70,14 @@ export function hookFiles(): [file: string, events: Events, argument: string][] 
   return files;
 }
 
+const isOurs = (hook: Hook) => /[\\/]\.agent-notifier[\\/]hook\b/.test(hook.command); // also as added by earlier versions
+
 function addHooks(file: string, events: Events, argument: string): void {
   const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '{}';
   const settings = JSON.parse(text); // if this fails, the caller shows the error and this file is not written
   settings.hooks ??= {};
   if (events === CURSOR_EVENTS) settings.version ??= 1;
   const command = hookCommand(argument);
-  const isOurs = (hook: Hook) => /[\\/]\.agent-notifier[\\/]hook\b/.test(hook.command); // also as added by earlier versions
   if (Array.isArray(events)) { // Cursor: no groups, unlike the other two
     for (const event of events) {
       const hooks: Hook[] = (settings.hooks[event] ??= []);
@@ -85,7 +91,8 @@ function addHooks(file: string, events: Events, argument: string): void {
     if (argument && event === 'PermissionRequest') hook.statusMessage = 'Waiting for Beekeeper. Dismiss its card to answer here';
     groups.push({ hooks: [hook] });
   }
-  if (text !== '{}') fs.writeFileSync(`${file}.beekeeper-backup`, text, { mode: 0o600 });
+  // Keep the backup from before our hooks when more are added later.
+  if (text !== '{}' && !text.includes('.agent-notifier')) fs.writeFileSync(`${file}.beekeeper-backup`, text, { mode: 0o600 });
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify(settings, null, 2) + '\n', { mode: 0o600 });
 }
@@ -97,7 +104,33 @@ export function addAllHooks(): string {
   return `Hooks added. Sessions you start from now on will use them.${files.some(([, events]) => events === CODEX_EVENTS) ? ' Codex asks you to review them first.' : ''}`;
 }
 
-if (require.main === module) {
+function removeHooks(file: string): void {
+  if (!fs.existsSync(file)) return;
+  const settings = JSON.parse(fs.readFileSync(file, 'utf8'));
+  let found = false;
+  for (const [event, entries] of Object.entries<(Hook & Group)[]>(settings.hooks ?? {})) {
+    const kept = entries.map((entry) => (entry.hooks ? { ...entry, hooks: entry.hooks.filter((hook) => !isOurs(hook)) } : entry))
+      .filter((entry, i) => (entry.hooks ? entry.hooks.length || !entries[i].hooks?.length : !isOurs(entry)));
+    if (JSON.stringify(kept) === JSON.stringify(entries)) continue;
+    found = true;
+    if (kept.length) settings.hooks[event] = kept;
+    else delete settings.hooks[event];
+  }
+  if (found) fs.writeFileSync(file, JSON.stringify(settings, null, 2) + '\n', { mode: 0o600 });
+}
+
+function removeAllHooks(): void {
+  for (const [file] of hookFiles()) {
+    try {
+      removeHooks(file);
+    } catch {} // not valid JSON: leave it alone
+  }
+  // Running sessions still call the hook, so its folder stays. Without this file it starts nothing.
+  fs.rmSync(path.join(core.BASE, 'widget.json'), { force: true });
+}
+
+if (require.main === module && process.argv.includes('remove')) removeAllHooks(); // VS Code adds an argument of its own
+else if (require.main === module) {
   const [, , action, widget] = process.argv;
   core.prepare();
   writeLauncher();

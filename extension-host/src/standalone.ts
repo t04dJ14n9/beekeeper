@@ -2,7 +2,7 @@
 // Usage: node standalone.js <port>, with the token in AGENT_NOTIFIER_TOKEN.
 import net from 'node:net';
 import { createInterface } from 'node:readline';
-import type { HostMessage, ToWidget } from '../../messages';
+import type { HostMessage, ToHost, ToWidget } from '../../messages';
 import { HOST, Reporter, readItems, readSessions } from './core';
 
 const socket = net.connect(Number(process.argv[2]), '127.0.0.1');
@@ -17,7 +17,11 @@ write({ type: 'hello', token: process.env.AGENT_NOTIFIER_TOKEN });
 write({ type: 'local', host: HOST });
 reporter.receive({ type: 'connected' });
 
-createInterface({ input: socket }).on('error', () => {}).on('line', (line) => reporter.receive(JSON.parse(line)));
+createInterface({ input: socket }).on('error', () => {}).on('line', (line) => {
+  const message: ToHost = JSON.parse(line);
+  reporter.receive(message);
+  if (message.type === 'reveal' && message.host === HOST) write({ type: 'not here', host: HOST, sessionId: message.sessionId }); // it has no windows
+});
 
 // The widget may exit once no VS Code window is connected and nothing runs here.
 setInterval(() => {

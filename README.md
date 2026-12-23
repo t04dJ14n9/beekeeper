@@ -7,9 +7,9 @@ An agent notifier to better swarm it: one small cross-platform widget for all yo
 ## What it does
 
 - **Answers from the card.** Allow or deny a command, or pick from a question's options. The card never takes your keyboard focus.
-- **Queues what you missed.** Requests come first, then finished sessions you have not looked at. Nothing pops up for a session already on your screen.
-- **Lists every session.** Click the menu bar icon on a Mac. On Windows, click the tray icon or the tab at the edge of the screen.
-- **Goes there.** Click a session to bring up its VS Code terminal, tmux pane, Windows Terminal tab or chat. For other terminals on a Mac it brings up the app, not yet the exact window.
+- **Queues what you missed.** Requests come first, then finished sessions you have not looked at. Nothing pops up for a session already on your screen (on a Mac, only for sessions in VS Code so far).
+- **Lists every session.** Click the menu bar icon on a Mac. On Windows, click the tray icon or the tab at the edge of the screen. Or run **Beekeeper: Show Sessions** from the Command Palette.
+- **Goes there.** Click a session to bring up its VS Code terminal, tmux pane, chat, or tab in Windows Terminal or the Mac's Terminal. For other terminals on a Mac it brings up the app, not the exact window.
 - **Stays out of the way.** Cards fold after 10 seconds, or when you click Hide.
 - **Makes a sound, if you like.** Turn on `beekeeper.sound` for two soft notes: rising when an agent waits for you, falling when one has finished.
 
@@ -67,13 +67,13 @@ Folding or ignoring a card never answers it. If the widget is not running, the a
 | | Claude Code | Codex | Cursor CLI |
 |---|---|---|---|
 | Finished cards, session list, open the session | Yes | Yes | Yes |
-| Allow or deny | Yes | Yes. Its own prompt appears once you look at the session, click Open or dismiss the card | No, its hooks do not say when approval is needed |
+| Allow or deny | Yes | Yes. Its own prompt appears once you look at the session in VS Code, click Open or dismiss the card | No, its hooks do not say when approval is needed |
 | Multiple-choice questions | Yes | No, it has no hook for them | No |
 | Approvals reviewed automatically | Not applicable | No card | No card |
 
 Other agents, such as CodeBuddy, Copilot CLI and opencode, are not supported yet. [docs/AGENTS.md](docs/AGENTS.md) lists what each one allows.
 
-The widget runs on Windows (x64) and on Macs with Apple silicon. Agents can run on Windows, on macOS, or on Linux over Remote-SSH. Known gaps are listed in the [design notes](docs/DESIGN.md#status).
+The widget runs on Windows (x64) and on Macs with Apple silicon and macOS 14.5 or later. Agents can run on Windows, on macOS, or on Linux over Remote-SSH. Known gaps are listed in the [design notes](docs/DESIGN.md#status).
 
 ## Install
 
@@ -107,6 +107,7 @@ The hooks go into Claude's settings, and into those of Codex and Cursor if `~/.c
 {
   "hooks": {
     "Stop": [{ "hooks": [{ "type": "command", "command": "\"$HOME/.agent-notifier/hook\"", "timeout": 10 }] }],
+    "StopFailure": [{ "hooks": [{ "type": "command", "command": "\"$HOME/.agent-notifier/hook\"", "timeout": 10 }] }],
     "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "\"$HOME/.agent-notifier/hook\"", "timeout": 10 }] }],
     "SessionEnd": [{ "hooks": [{ "type": "command", "command": "\"$HOME/.agent-notifier/hook\"", "timeout": 10 }] }],
     "PermissionRequest": [{ "hooks": [{ "type": "command", "command": "\"$HOME/.agent-notifier/hook\"", "timeout": 86400 }] }]
@@ -116,17 +117,27 @@ The hooks go into Claude's settings, and into those of Codex and Cursor if `~/.c
 
 Sessions started before the hooks were added appear in the list but send no cards.
 
+After an update from 0.6 or older, add the hooks once more: Claude has a new one, for a turn that ends in an API error or a usage limit.
+
+## Uninstall
+
+Uninstall the extension and restart VS Code: it then removes its hooks from this computer. On each SSH host, uninstall **Beekeeper (host)** in the same way. Afterwards you can delete `~/.agent-notifier`.
+
+To do it by hand, or if you only disable the extension, delete the entries whose command contains `.agent-notifier/hook` from `~/.claude/settings.json`, `~/.codex/hooks.json` and `~/.cursor/hooks.json`.
+
+For the standalone version, turn off **Start at login**, quit it, and delete the entries by hand.
+
 ## Build
 
 With Node.js and the tools for [Windows](docs/DESIGN.md#set-up-windows) or a [Mac](docs/DESIGN.md#set-up-a-mac) installed:
 
 ```sh
-npm install
-cd widget && npm install && npm run build
-cd ../extension-local && npm run package
+npm install && npm --prefix widget install
+npm test
+cd extension-local && npm run package   # builds the widget too
 ```
 
-To try the widget with made-up events, start `widget/src-tauri/target/release/agent-notifier-widget` (`.exe` on Windows) and run `npm run send` in `widget/` within 15 seconds. It exits 15 seconds after its last connection closes.
+To try the widget with made-up events, start `widget/src-tauri/target/release/agent-notifier-widget --on-demand` (`.exe` on Windows) and run `npm run send` in `widget/` within 15 seconds. It exits 15 seconds after its last connection closes.
 
 See [docs/DESIGN.md](docs/DESIGN.md) for the design, and [docs/PUBLISHING.md](docs/PUBLISHING.md) for releases.
 

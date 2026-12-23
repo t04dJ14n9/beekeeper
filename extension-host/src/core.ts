@@ -1,17 +1,17 @@
 // Watches this machine's Claude and Codex sessions and the files its hooks write. Used by the host extension and by
 // standalone.js. Several copies may run at once: the widget ignores repeats.
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import type { Agent, Card, HostMessage, SessionReport, ToHost } from '../../messages';
 
-export const HOST = os.hostname();
+export const HOST = hostName();
 export const BASE = path.join(os.homedir(), '.agent-notifier');
 export const ITEMS = path.join(BASE, 'items'); // <id>.json from a hook, <id>.answer for it
 export const PROMPTED = path.join(BASE, 'prompted'); // <session id>, touched when the user sends a prompt
-export const LISTENERS = path.join(BASE, 'listeners'); // <pid> of each reporter with a connected widget
+const LISTENERS = path.join(BASE, 'listeners'); // <host>.<pid> of each reporter with a connected widget, holding when it last reached it
 export const AGENTS = path.join(BASE, 'agents'); // <session id>.json, kept by the hook for agents without such files
 const SESSIONS = path.join(process.env.CLAUDE_CONFIG_DIR ?? path.join(os.homedir(), '.claude'), 'sessions');
 const DAY = 24 * 60 * 60 * 1000;
@@ -31,6 +31,17 @@ export interface Session {
   entrypoint?: string; // Claude only
   agent?: Agent; // the others only
   app?: string; // Codex only
+  host?: string; // the others only
+}
+
+/** The name of this computer. It must stay the same while programs run, or they no longer match each other's cards. */
+function hostName(): string {
+  if (process.platform === 'darwin') {
+    try { // the usual name changes with the network
+      return execFileSync('/usr/sbin/scutil', ['--get', 'LocalHostName'], { encoding: 'utf8' }).trim();
+    } catch {}
+  }
+  return os.hostname() + (/microsoft/i.test(os.release()) ? ' (WSL)' : ''); // WSL has the name of its PC
 }
 
 export type ProcessTable = Map<number, { parent: number; program: string }>;
@@ -102,7 +113,7 @@ function otherSessions(): Session[] {
   for (const name of list(AGENTS).filter((n) => n.endsWith('.json'))) {
     const file = path.join(AGENTS, name);
     const session = readJson<Session>(file);
-    if (!session) continue;
+    if (!session || (session.host ?? HOST) !== HOST) continue;
     if (alive(session.pid)) sessions.push(waiting.includes(session.sessionId) ? { ...session, status: 'waiting' } : session);
     else fs.rmSync(file, { force: true });
   }
@@ -121,7 +132,7 @@ export function readItems(): Item[] {
   const items: Item[] = [];
   for (const name of list(ITEMS).filter((n) => n.endsWith('.json'))) {
     const item = readJson<Item>(path.join(ITEMS, name));
-    if (!item) continue;
+    if (!item || item.host !== HOST) continue; // several computers may share this folder
     // Codex writes to its transcript again once a prompt of its own has been answered.
     const answered = item.transcript && fileSize(item.transcript) !== item.size;
     const stale = answered || (item.hookPid ? !alive(item.hookPid) : Date.now() - item.time > DAY);
@@ -154,6 +165,10 @@ export function promptedAt(sessionId: string): number {
   return fs.statSync(path.join(PROMPTED, sessionId), { throwIfNoEntry: false })?.mtimeMs ?? 0;
 }
 
+export function someoneListens(): boolean {
+  return list(LISTENERS).some((name) => name.startsWith(`${HOST}.`) && Date.now() - (readJson<number>(path.join(LISTENERS, name)) ?? 0) < 10_000);
+}
+
 /** Reports changes with `send(message)`, which resolves to whether the widget got the message. */
 export class Reporter {
   private readonly listener: string;
@@ -162,12 +177,13 @@ export class Reporter {
   private sentSessions: string | undefined;
   private sentOpen = false;
   private ticking = false;
+  private reachedAt = 0;
 
   constructor(send: (message: HostMessage) => Promise<boolean>) {
-    this.listener = path.join(LISTENERS, String(process.pid));
+    this.listener = path.join(LISTENERS, `${HOST}.${process.pid}`);
     this.send = async (message) => {
       const ok = await send(message);
-      if (ok && !fs.existsSync(this.listener)) fs.writeFileSync(this.listener, ''); // tells hooks it is worth waiting
+      if (ok) writeAtomically(this.listener, (this.reachedAt = Date.now())); // tells hooks it is worth waiting
       return ok;
     };
     prepare();
@@ -185,6 +201,7 @@ export class Reporter {
     if (this.ticking) return;
     this.ticking = true;
     try {
+      if (Date.now() - this.reachedAt > 4000) await this.send({ type: 'alive' });
       const items = readItems();
       // Cards from an earlier connection may have been settled since.
       this.sentOpen ||= await this.send({ type: 'open', host: HOST, ids: items.map((item) => item.id) });

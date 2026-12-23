@@ -54,7 +54,7 @@ button { padding: 0; color: inherit; background: none; border: 0; font: inherit;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.code { color: var(--text); font: 12px/1.5 "Cascadia Mono", Consolas, monospace; }
+.code { max-height: none; /* never hide a part of what is being allowed */ color: var(--text); font: 12px/1.5 "Cascadia Mono", Consolas, monospace; }
 
 fieldset { margin: 10px 0 0; padding: 0; border: 0; }
 legend { margin-bottom: 4px; padding: 0; }
@@ -75,6 +75,8 @@ label:has(:checked)::after { visibility: visible; }
 .actions .primary:disabled { opacity: 0.25; }
 .error { margin: 8px 0 0; color: var(--attention); }
 
+#notice { margin: 0; padding: 12px 16px; color: var(--muted); }
+#notice:not([hidden]) ~ :is(#queue:has(.card:not([hidden])), #sessions:not([hidden])) { border-top: 1px solid var(--line); }
 #sessions { padding: 8px; }
 .session { display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px 8px; border-radius: 6px; text-align: left; }
 .session:is(:hover, .hover) { background: var(--hover); }

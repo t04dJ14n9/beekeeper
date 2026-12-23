@@ -51,6 +51,10 @@ graph LR
 {"type":"dismiss","host":"…","id":"…"}
 {"type":"quit"}                                   // the user chose Quit: don't start the widget again
 
+{"type":"alive"}                                  // every 4 s without other news: proves that the widget can be reached
+{"type":"not here","host":"…","sessionId":"…"}    // in reply to reveal: this window does not show that session
+{"type":"show"}                                   // open the list of sessions
+
 // from standalone.js only
 {"type":"local","host":"…"}                       // the name of this PC
 {"type":"hold","hold":true}                       // keep the widget open for this PC's sessions
@@ -60,7 +64,7 @@ graph LR
 {"type":"connected"}                              // new widget connection: send open items and viewing again
 ```
 
-Every window on one host sees the same files, so the widget must ignore a repeated `host` + `id`. Its replies go to every connected window, so writing an answer twice must be harmless.
+Every window on one host sees the same files, so the widget must ignore a repeated `host` + `id`. Its replies go to every connected window, which passes on only those for its own host. Writing an answer twice must be harmless.
 
 The widget listens on a random `127.0.0.1` port and writes `{"port":…,"token":"…"}` to `%LOCALAPPDATA%\agent-notifier\endpoint.json`, or on a Mac to `~/Library/Application Support/agent-notifier/endpoint.json`. The first line on a connection must be `{"type":"hello","token":"…"}`, within 5 seconds.
 
@@ -84,7 +88,7 @@ For a plain terminal, the widget compares the title of the foreground window wit
 
 ### Local and remote together
 
-`host` tells machines apart. In a local window the host half runs on Windows, inside the local extension and next to `standalone.js`. Both report the same items, and the widget ignores repeats.
+`host` tells machines apart. It must not change while programs run, so a Mac uses its `LocalHostName`: the usual host name changes with the network. WSL adds `(WSL)`, since it has the name of its PC. Several hosts may share one home folder, so each leaves the files of the others alone. In a local window the host half runs on the user's computer, inside the local extension and next to `standalone.js`. Both report the same items, and the widget ignores repeats.
 
 ### Standalone
 
@@ -96,6 +100,7 @@ The hooks run `~/.agent-notifier/hook` (`hook.cmd` on Windows). Each start of th
 
 - **Linux:** VS Code's Node.js first, then one on `PATH`.
 - **Windows:** one on `PATH` first, then `Code.exe` with `ELECTRON_RUN_AS_NODE`. A waiting hook would otherwise keep `Code.exe` in use during a VS Code update. The widget starts `standalone.js` the same way.
+- **Mac:** as on Linux. Both launchers first go to their own folder, so that nothing in the agent's project is run by accident. The code runs on Node.js 14 and later, since an old one may come first on `PATH`.
 - PowerShell cannot run a quoted path without `&`, so on Windows the path is quoted only if it has a space.
 
 ### Security
@@ -120,6 +125,7 @@ Tested with Claude Code 2.1.355 to 2.1.357 on Linux, and the main cases again on
 | Does this work for a normal permission prompt? | Yes, tested with a Bash command |
 | Can a permission be denied? | Yes, on both systems. Claude sees the `message` |
 | Does it fire in auto mode? | Yes for `AskUserQuestion` |
+| And for a background agent? | **No.** Its prompt appears only after the hook has ended, as with Codex. The input has `agent_id`, and the card is held in the same way |
 | Is the hook stopped when the terminal answers first? | **No.** It keeps running, so stale cards must be withdrawn by us |
 | Is the hook stopped when the user presses Esc? | Yes, with SIGTERM |
 | Can `PreToolUse` answer too? | Yes, single and multi-select. But the terminal shows no selection box while it waits, so **don't use it** |
@@ -140,9 +146,9 @@ Answer to a question. Return the whole original `tool_input` with `answers` adde
 
 - Each question has `question`, `header`, `options` (`label`, `description`) and `multiSelect`.
 - Multi-select answers are the labels joined with `, `. That separator was tested only through `PreToolUse`.
-- Permission: `"behavior":"allow"`, or `"behavior":"deny"` with `"message"`.
+- Permission: `"behavior":"allow"`, or `"behavior":"deny"` with `"message"`. To allow a plan (`ExitPlanMode`), return its `tool_input` as `updatedInput`, or Claude ignores the answer.
 - `PermissionRequest` input has no `tool_use_id`, so make your own request id.
-- `Stop` input includes `last_assistant_message`, which is the result text, and `background_tasks`.
+- `Stop` input includes `last_assistant_message`, which is the result text, and `background_tasks`. While that lists a `subagent` or `workflow`, Claude only pauses and goes on by itself, so there is no card. An API error or a usage limit brings `StopFailure` instead.
 - The default timeout for command hooks is 600 seconds.
 
 Source: [Claude Code hooks](https://code.claude.com/docs/en/hooks).
@@ -216,7 +222,7 @@ How it differs from Windows:
 - `acceptFirstMouse` is set, or the first click on a card would only select the window.
 - WebKit tells a page about the pointer only while its window has the focus. So the page asks the widget where the pointer is, ten times a second while cards show, and sets a `hover` class.
 - The sound is made with Web Audio. Close the `AudioContext` afterwards: an open one keeps a Mac from sleeping.
-- Raising a VS Code window runs its own `code --folder-uri <uri>`. For a session in another terminal the widget brings its app forward.
+- Raising a VS Code window runs its own `code --folder-uri <uri>`. For a session in Terminal the widget selects the tab with its tty, for which macOS asks once. In other terminals it brings the app forward.
 
 Checked with a real Claude Code 2.1.357 session and a real mouse: its finished card, denying a command, and answering a question.
 
@@ -225,7 +231,7 @@ Checked with a real mouse: the icon opens and closes the list, one click on Allo
 Still open:
 
 - Allowing a real agent's command, real Codex and Cursor sessions, and monitors with different scales side by side.
-- Picking the right Terminal window or tab, and hiding cards for a plain terminal on screen. Both need a permission from the user.
+- Hiding cards for a plain terminal on screen, which needs a permission from the user. Picking the window in terminals other than Terminal, and tmux outside VS Code.
 - Running without VS Code: the question about adding hooks and **Start at login** are Windows-only.
 - Macs with Intel, and a signed build.
 - A Codex program with a space in its path is not recognised, because `ps` separates the path from its arguments with a space too.

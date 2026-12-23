@@ -7,9 +7,9 @@ An agent notifier to better swarm it: one small cross-platform widget for all yo
 ## What it does
 
 - **Answers from the card.** Allow or deny a command, or pick from a question's options. The card never takes your keyboard focus.
-- **Queues what you missed.** Requests come first, then finished sessions you have not looked at. Nothing pops up for a session already on your screen.
-- **Lists every session.** Click the menu bar icon on a Mac. On Windows, click the tray icon or the tab at the edge of the screen.
-- **Goes there.** Click a session to bring up its VS Code terminal, tmux pane, Windows Terminal tab or chat. For other terminals on a Mac it brings up the app, not yet the exact window.
+- **Queues what you missed.** Requests come first, then finished sessions you have not looked at. Nothing pops up for a session already on your screen (on a Mac, only for sessions in VS Code so far).
+- **Lists every session.** Click the menu bar icon on a Mac. On Windows, click the tray icon or the tab at the edge of the screen. Or run **Beekeeper: Show Sessions** from the Command Palette.
+- **Goes there.** Click a session to bring up its VS Code terminal, tmux pane, chat, or tab in Windows Terminal or the Mac's Terminal. For other terminals on a Mac it brings up the app, not the exact window.
 - **Stays out of the way.** Cards fold after 10 seconds, or when you click Hide.
 - **Makes a sound, if you like.** Turn on `beekeeper.sound` for two soft notes: rising when an agent waits for you, falling when one has finished.
 
@@ -27,7 +27,7 @@ It follows your light or dark theme:
 2. Run **Beekeeper: Install Hooks on This Machine** from the Command Palette. It asks first, keeps your other hooks and saves a backup. In Codex, trust the hooks with `/hooks`.
 3. When you open an SSH window, Beekeeper offers to set up that host. Click **Set Up**: it installs its host part there, then asks before adding its hooks.
 
-The widget runs on Windows (x64) and on Macs with Apple silicon. Agents can run on Windows, on macOS, or on Linux over Remote-SSH.
+The widget runs on Windows (x64) and on Macs with Apple silicon and macOS 14.5 or later. Agents can run on Windows, on macOS, or on Linux over Remote-SSH.
 
 ## What each agent supports
 
@@ -36,6 +36,12 @@ The widget runs on Windows (x64) and on Macs with Apple silicon. Agents can run 
 | Says when it has finished | Yes | Yes | Yes |
 | Allow or deny from the card | Yes | Yes | No |
 | Answer a question from the card | Yes | No | No |
+
+## Uninstall
+
+Uninstall the extension and restart VS Code: it then removes its hooks from this computer. On each SSH host, uninstall **Beekeeper (host)** in the same way. Afterwards you can delete `~/.agent-notifier`.
+
+To do it by hand, or if you only disable the extension, delete the entries whose command contains `.agent-notifier/hook` from `~/.claude/settings.json`, `~/.codex/hooks.json` and `~/.cursor/hooks.json`.
 
 ## Privacy
 

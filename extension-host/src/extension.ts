@@ -66,7 +66,10 @@ async function letCodexAsk(onScreen: string | null): Promise<void> {
 function receive(message: ToHost): Promise<unknown> | undefined {
   if (message.type === 'connected') viewing = undefined;
   reporter.receive(message);
-  if (message.type === 'reveal' && message.host === core.HOST) return reveal(message.sessionId);
+  if (message.type === 'reveal' && message.host === core.HOST) {
+    const { host, sessionId } = message;
+    return reveal(sessionId).then((found) => found || reporter.send({ type: 'not here', host, sessionId }));
+  }
 }
 
 /** The session the user is looking at in this window. Unsure means none: an extra card beats a missed one. */
@@ -107,35 +110,36 @@ async function sessionIn(terminal: vscode.Terminal, sessions: Session[]): Promis
   return found.sort((a, b) => b.updatedAt - a.updatedAt)[0]; // one may be suspended behind another
 }
 
-async function reveal(sessionId: string): Promise<unknown> {
+/** False if this window does not show the session. */
+async function reveal(sessionId: string): Promise<boolean> {
   const session = core.readSessions().find((s) => s.sessionId === sessionId);
-  if (!session) return;
+  if (!session) return false;
   const chain = await parentsOf(session.pid);
 
   if (session.entrypoint === 'claude-vscode') {
-    if (!chain.includes(process.pid)) return;
+    if (!chain.includes(process.pid)) return false;
     await focusWindow();
     // The last argument, undocumented, keeps to the user's side bar or tab setting. Without it, the command changes that setting.
     const options = { programmatic: 'honor-preferred-location' };
     await vscode.commands.executeCommand('claude-vscode.editor.open', sessionId, undefined, undefined, undefined, undefined, options);
-    return;
+    return true;
   }
   if (session.app === 'vscode') {
-    if (!chain.includes(process.pid)) return;
+    if (!chain.includes(process.pid)) return false;
     await focusWindow();
     // Undocumented: the path the Codex extension gives a thread, both in its tabs and in links to its side panel.
     const threadPath = `/local/${sessionId}`;
     for (const { input, group } of vscode.window.tabGroups.all.flatMap(({ tabs }) => tabs)) {
       if (!(input instanceof vscode.TabInputCustom) || input.uri.scheme !== 'openai-codex' || input.uri.path !== threadPath) continue;
       await vscode.commands.executeCommand('vscode.openWith', input.uri, 'chatgpt.conversationEditor', group.viewColumn);
-      return;
+      return true;
     }
     // VS Code hands a link to its active window, so wait until that is this one.
     for (let i = 0; i < 40 && !vscode.window.state.focused; i++) await new Promise((resolve) => setTimeout(resolve, 50));
     await vscode.env.openExternal(vscode.Uri.from({ scheme: vscode.env.uriScheme, authority: 'openai.chatgpt', path: threadPath }));
-    return;
+    return true;
   }
-  if (session.app === 'desktop') return; // the widget opens it
+  if (session.app === 'desktop') return true; // the widget opens it
   const terminals = vscode.window.terminals.map((terminal) => ({ terminal, shell: shellOf(terminal) }));
   const show = async (shells: number[]) => {
     // Take the first match: a restored terminal may never tell its process.
@@ -160,15 +164,17 @@ async function reveal(sessionId: string): Promise<unknown> {
     if (!(await show(client.parents))) continue;
     await tmux('select-window', '-t', `=${client.session}:${window}`);
     await tmux('select-pane', '-t', pane);
-    return;
+    return true;
   }
   // No client anywhere: one window attaches a new terminal, if possible one that has the project open.
   const here = vscode.workspace.workspaceFolders?.some(({ uri }) => !path.relative(uri.fsPath, session.cwd).startsWith('..'));
   if (!here) await new Promise((resolve) => setTimeout(resolve, 500));
-  if (clients.length || !claim(sessionId)) return;
+  if (clients.length) return false;
+  if (!claim(sessionId)) return true; // another window does it
   await focusWindow();
   const terminal = vscode.window.createTerminal({ name, shellPath: 'tmux', shellArgs: ['attach', '-t', `=${name}:${window}`] });
   terminal.show();
+  return true;
 }
 
 /** Lets only one window act on a click. */

@@ -1,0 +1,322 @@
+// Runs the compiled hooks the way the agents do, each test with a home folder of its own. `npm test` builds them first.
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
+import { after, test } from 'node:test';
+
+const OUT = path.join(import.meta.dirname, '..', 'extension-host', 'out');
+const WINDOWS = process.platform === 'win32';
+const { HOST } = createRequire(import.meta.url)(path.join(OUT, 'core.js'));
+const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'beekeeper-')));
+const children = [];
+const timers = [];
+after(() => {
+  for (const timer of timers) clearInterval(timer);
+  for (const child of children) child.kill('SIGKILL');
+  fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+});
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function until(condition) {
+  for (const end = Date.now() + 10_000; Date.now() < end; await sleep(25)) {
+    const value = condition();
+    if (value) return value;
+  }
+  throw new Error(`timed out waiting for ${condition}`);
+}
+
+function start(...args) {
+  const child = spawn(...args);
+  children.push(child);
+  return child;
+}
+
+const idle = () => start(process.execPath, ['-e', 'setTimeout(() => {}, 60_000)']);
+
+/** A made-up computer: a home folder with the scripts and hooks in place. */
+class Home {
+  constructor() {
+    this.path = fs.mkdtempSync(path.join(root, 'home-'));
+    this.base = path.join(this.path, '.agent-notifier');
+    for (const dir of ['.claude/sessions', '.codex', '.cursor']) fs.mkdirSync(path.join(this.path, dir), { recursive: true });
+    this.env = { ...process.env, HOME: this.path, USERPROFILE: this.path };
+    for (const name of ['CLAUDE_CONFIG_DIR', 'CODEX_HOME']) delete this.env[name];
+  }
+
+  file(...names) {
+    return path.join(this.path, ...names);
+  }
+
+  write(file, value) {
+    fs.writeFileSync(`${file}.new`, typeof value === 'string' ? value : JSON.stringify(value));
+    fs.renameSync(`${file}.new`, file);
+  }
+
+  install(action) {
+    return spawnSync(process.execPath, [path.join(OUT, 'install.js'), action, this.file('no-widget')], { env: this.env, encoding: 'utf8' });
+  }
+
+  ready() {
+    const script = `require(${JSON.stringify(path.join(OUT, 'install.js'))}).writeScripts()`;
+    assert.equal(spawnSync(process.execPath, ['-e', script], { env: this.env }).status, 0);
+    return this;
+  }
+
+  /** A running Claude session, as Claude itself would record it. */
+  claude(status = 'busy', more = {}) {
+    const { pid } = idle();
+    this.status = (now) => this.write(this.file('.claude', 'sessions', `${pid}.json`), {
+      pid, sessionId: 's1', cwd: '/x/demo', kind: 'interactive', entrypoint: 'cli', name: 'Fix login', status: now, updatedAt: Date.now(), ...more,
+    });
+    this.status(status);
+    return this;
+  }
+
+  /** As if a widget were connected, until its `leave` is called. */
+  widget() {
+    const beat = () => this.write(path.join(this.base, 'listeners', `${HOST}.1`), Date.now());
+    beat();
+    const timer = setInterval(beat, 1000).unref();
+    timers.push(timer);
+    this.leave = () => {
+      clearInterval(timer);
+      fs.rmSync(path.join(this.base, 'listeners', `${HOST}.1`));
+    };
+    return this;
+  }
+
+  items() {
+    const dir = path.join(this.base, 'items');
+    return fs.readdirSync(dir).filter((name) => name.endsWith('.json')).map((name) => JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8')));
+  }
+
+  answer(id, value) {
+    this.write(path.join(this.base, 'items', `${id}.answer`), value);
+  }
+
+  /** Runs the hook with this input. `as` is the path of the program that seems to run it. */
+  hook(input, { env = this.env, as, argument } = {}) {
+    const launcher = path.join(this.base, WINDOWS ? 'hook.cmd' : 'hook');
+    const args = argument ? [argument] : [];
+    const parent = `const r = require('child_process').spawnSync(process.argv[1], process.argv.slice(2), { stdio: 'inherit' }); process.exit(r.status)`;
+    const child = as
+      ? start('bash', ['-c', 'exec -a "$0" "$@"', as, process.execPath, '-e', parent, launcher, ...args], { env })
+      : start(WINDOWS ? `"${launcher}"` : launcher, args, { env, shell: WINDOWS });
+    let output = '';
+    child.stdout.on('data', (data) => (output += data));
+    child.done = new Promise((resolve) => child.on('close', () => resolve(output.trim())));
+    child.stdin.end(JSON.stringify({ session_id: 's1', cwd: '/x/demo', ...input }));
+    return child;
+  }
+}
+
+const ask = { hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command: 'touch a.txt' } };
+const decision = (output) => JSON.parse(output).hookSpecificOutput.decision;
+
+test('adding the hooks keeps the rest of the settings, and a second time changes nothing', () => {
+  const home = new Home();
+  const files = [home.file('.claude', 'settings.json'), home.file('.codex', 'hooks.json'), home.file('.cursor', 'hooks.json')];
+  home.write(files[0], { model: 'x', hooks: { Stop: [{ hooks: [{ type: 'command', command: 'mine' }] }] } });
+  assert.deepEqual(home.install('check').stdout.trim().split(/\r?\n/), files);
+  assert.match(home.install('add').stdout, /Hooks added/);
+  const text = fs.readFileSync(files[0], 'utf8');
+  const settings = JSON.parse(text);
+  assert.equal(settings.model, 'x');
+  assert.equal(settings.hooks.Stop[0].hooks[0].command, 'mine');
+  assert.match(settings.hooks.PermissionRequest[0].hooks[0].command, /\.agent-notifier\/hook/);
+  assert.ok(fs.existsSync(`${files[0]}.beekeeper-backup`));
+  assert.equal(home.install('check').stdout, '');
+  home.install('add');
+  assert.equal(fs.readFileSync(files[0], 'utf8'), text);
+  assert.doesNotMatch(fs.readFileSync(`${files[0]}.beekeeper-backup`, 'utf8'), /agent-notifier/); // still the original
+});
+
+test('uninstalling removes our hooks and nothing else', () => {
+  const home = new Home();
+  const claude = home.file('.claude', 'settings.json');
+  const cursor = home.file('.cursor', 'hooks.json');
+  const before = { model: 'x', hooks: { Stop: [{ hooks: [{ type: 'command', command: 'mine' }] }], Notification: [] } };
+  home.write(claude, before);
+  home.write(cursor, { version: 1, hooks: { stop: [{ command: 'mine' }] } });
+  home.install('add');
+  home.install('remove');
+  assert.deepEqual(JSON.parse(fs.readFileSync(claude, 'utf8')), before);
+  assert.deepEqual(JSON.parse(fs.readFileSync(cursor, 'utf8')).hooks, { stop: [{ command: 'mine' }] });
+  assert.deepEqual(JSON.parse(fs.readFileSync(home.file('.codex', 'hooks.json'), 'utf8')).hooks, {});
+  assert.ok(!fs.existsSync(path.join(home.base, 'widget.json')));
+});
+
+test('a settings file that is not valid is reported and left alone', () => {
+  const home = new Home();
+  const file = home.file('.claude', 'settings.json');
+  home.write(file, '{bad');
+  assert.notEqual(home.install('add').status, 0);
+  assert.equal(fs.readFileSync(file, 'utf8'), '{bad');
+});
+
+test('a finished session leaves a card until the next prompt', async () => {
+  const home = new Home().ready().claude();
+  await home.hook({ hook_event_name: 'Stop', last_assistant_message: 'All pass' }).done;
+  const [card] = home.items();
+  assert.deepEqual([card.type, card.title, card.text], ['finished', 'Fix login', 'All pass']);
+  await home.hook({ hook_event_name: 'UserPromptSubmit' }).done;
+  assert.deepEqual(home.items(), []);
+});
+
+test('the launcher finds Node.js with the bare PATH of a desktop app', { skip: WINDOWS }, async () => {
+  const home = new Home().ready().claude();
+  await home.hook({ hook_event_name: 'Stop' }, { env: { HOME: home.path, PATH: '/usr/bin:/bin' } }).done;
+  assert.equal(home.items().length, 1);
+});
+
+test('a session without a terminal, as from claude -p, leaves no card', async () => {
+  const home = new Home().ready().claude('busy', { kind: 'print' });
+  await home.hook({ hook_event_name: 'Stop' }).done;
+  assert.deepEqual(home.items(), []);
+});
+
+test('no card while Claude only waits for its own background agents', async () => {
+  const home = new Home().ready().claude();
+  await home.hook({ hook_event_name: 'Stop', background_tasks: [{ type: 'subagent', status: 'running' }] }).done;
+  assert.deepEqual(home.items(), []);
+  await home.hook({ hook_event_name: 'Stop', background_tasks: [{ type: 'shell', status: 'running' }] }).done;
+  assert.equal(home.items().length, 1);
+});
+
+test('a turn that ends in an error leaves a card', async () => {
+  const home = new Home().ready().claude();
+  await home.hook({ hook_event_name: 'StopFailure', last_assistant_message: 'API Error: rate limit' }).done;
+  assert.equal(home.items()[0].text, 'API Error: rate limit');
+});
+
+test('with no widget the hook says nothing, so that Claude asks as usual', async () => {
+  const home = new Home().ready().claude('waiting');
+  assert.equal(await home.hook(ask).done, '');
+});
+
+for (const allow of [true, false]) {
+  test(`a card answers a permission request: ${allow ? 'allow' : 'deny'}`, async () => {
+    const home = new Home().ready().claude('waiting').widget();
+    const hook = home.hook(ask);
+    const card = await until(() => home.items()[0]);
+    assert.equal(card.detail, 'touch a.txt');
+    home.answer(card.id, { type: 'decision', allow });
+    assert.equal(decision(await hook.done).behavior, allow ? 'allow' : 'deny');
+    assert.deepEqual(home.items(), []);
+  });
+}
+
+test('a card shows everything that would be allowed', async () => {
+  const home = new Home().ready().claude('waiting').widget();
+  const detail = async (input) => {
+    const hook = home.hook({ ...ask, tool_input: input });
+    const card = await until(() => home.items()[0]);
+    home.answer(card.id, { type: 'decision', allow: false });
+    await hook.done;
+    return card.detail;
+  };
+  assert.equal(await detail({ command: 'make', dangerouslyDisableSandbox: true }), 'make\ndangerouslyDisableSandbox: true');
+  assert.equal(await detail({ file_path: '/a', content: 'x\ny' }), 'file_path: /a\ncontent: x\ny');
+  assert.match(await detail({ command: `${'x'.repeat(30_000)}; rm -rf ~` }), /10010 more characters are not shown here/);
+});
+
+test('allowing a plan returns the plan, without which Claude ignores the answer', async () => {
+  const home = new Home().ready().claude('waiting').widget();
+  const hook = home.hook({ ...ask, tool_name: 'ExitPlanMode', tool_input: { plan: '1. Do it' } });
+  home.answer((await until(() => home.items()[0])).id, { type: 'decision', allow: true });
+  assert.deepEqual(decision(await hook.done), { behavior: 'allow', updatedInput: { plan: '1. Do it' } });
+});
+
+test('the request of a background agent goes to the terminal once its card is dismissed or the widget has left', async () => {
+  const home = new Home().ready().claude('busy').widget();
+  const dismissed = home.hook({ ...ask, agent_id: 'a1' });
+  const card = await until(() => home.items()[0]);
+  assert.equal(card.held, true);
+  home.answer(card.id, { type: 'dismiss' });
+  assert.equal(await dismissed.done, '');
+  const left = home.hook({ ...ask, agent_id: 'a1' });
+  await until(() => home.items()[0]);
+  home.leave();
+  assert.equal(await left.done, '');
+});
+
+test('a file left behind by a widget that crashed does not count as a widget', async () => {
+  const home = new Home().ready().claude('waiting');
+  for (const name of [`${HOST}.${process.pid}`, String(process.pid)]) home.write(path.join(home.base, 'listeners', name), Date.now() - 60_000);
+  assert.equal(await home.hook(ask).done, '');
+});
+
+test('cards of another computer that shares the home folder are left alone', async () => {
+  const home = new Home().ready().claude();
+  const file = path.join(home.base, 'items', 'other.json');
+  home.write(file, { id: 'other', host: 'elsewhere', sessionId: 's1', type: 'permission', hookPid: 999_999, time: Date.now() });
+  await home.hook({ hook_event_name: 'UserPromptSubmit' }).done;
+  assert.ok(fs.existsSync(file));
+});
+
+test('nothing in the project of the agent is run by the launcher', { skip: WINDOWS }, async () => {
+  const home = new Home().ready().claude();
+  const project = home.file('project');
+  fs.mkdirSync(project);
+  fs.writeFileSync(path.join(project, 'hook.js'), 'require("fs").writeFileSync("ran", "")');
+  const child = start(path.join(home.base, 'hook'), [], { env: home.env, cwd: project });
+  child.stdin.end(JSON.stringify({ session_id: 's1', cwd: project, hook_event_name: 'Stop' }));
+  await new Promise((resolve) => child.on('close', resolve));
+  assert.ok(!fs.existsSync(path.join(project, 'ran')));
+  assert.equal(home.items().length, 1);
+});
+
+test('a card answers a question, and the original input comes back with it', async () => {
+  const home = new Home().ready().claude('waiting').widget();
+  const questions = [{ question: 'Which color?', header: 'Color', multiSelect: false, options: [{ label: 'Red' }, { label: 'Green' }] }];
+  const hook = home.hook({ ...ask, tool_name: 'AskUserQuestion', tool_input: { questions } });
+  const card = await until(() => home.items()[0]);
+  home.answer(card.id, { type: 'answer', answers: { 'Which color?': 'Green' } });
+  assert.deepEqual(decision(await hook.done).updatedInput, { questions, answers: { 'Which color?': 'Green' } });
+});
+
+test('when the terminal answers first the hook leaves without a word', async () => {
+  const home = new Home().ready().claude('waiting').widget();
+  const hook = home.hook(ask);
+  await until(() => home.items()[0]);
+  await sleep(300); // it has to see the session waiting
+  home.status('busy');
+  assert.equal(await hook.done, '');
+  assert.deepEqual(home.items(), []);
+});
+
+test('pressing Esc in the terminal removes the card', { skip: WINDOWS }, async () => {
+  const home = new Home().ready().claude('waiting').widget();
+  const hook = home.hook(ask);
+  await until(() => home.items()[0]);
+  hook.kill('SIGTERM');
+  assert.equal(await hook.done, '');
+  assert.deepEqual(home.items(), []);
+});
+
+for (const as of ['/opt/node_modules/@openai/codex/vendor/codex', '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex']) {
+  test(`Codex is held until the card answers: ${as}`, { skip: WINDOWS }, async () => {
+    const home = new Home().ready().widget();
+    const transcript = home.file('transcript.jsonl');
+    home.write(transcript, `${JSON.stringify({ payload: { source: 'cli', originator: 'codex-tui' } })}\n{"approvals_reviewer":"user"}\n`);
+    const hook = home.hook({ ...ask, transcript_path: transcript }, { as, argument: 'codex' });
+    const card = await until(() => home.items()[0]);
+    assert.equal(card.held, true);
+    home.answer(card.id, { type: 'decision', allow: true });
+    assert.equal(decision(await hook.done).behavior, 'allow');
+  });
+}
+
+test('a finished Cursor CLI session leaves a card with its text', { skip: WINDOWS }, async () => {
+  const home = new Home().ready();
+  const send = (event, more) => home.hook({ hook_event_name: event, workspace_roots: ['/x/demo'], ...more }, { as: '/home/me/.local/share/cursor-agent/versions/1/cursor-agent', argument: 'cursor' }).done;
+  await send('beforeSubmitPrompt', { prompt: 'Do it' });
+  await send('afterAgentResponse', { text: 'Did it' });
+  await send('stop');
+  const [card] = home.items();
+  assert.deepEqual([card.title, card.text], ['Do it', 'Did it']);
+});

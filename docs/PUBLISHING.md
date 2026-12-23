@@ -2,23 +2,23 @@
 
 Checked against the [publishing guide](https://code.visualstudio.com/api/working-with-extensions/publishing-extension) on 2026-12-23.
 
-Only `beekeeper` is published. Its package contains the host extension, so give both the same version. Attach `agent-notifier-widget.exe`, renamed to `Beekeeper.exe`, to a GitHub release.
+Only `beekeeper` is published. Its package contains the host extension, so give both the same version, and the widget too: packaging stops if `extension-local/package.json`, `extension-host/package.json` and `widget/src-tauri/Cargo.toml` differ. Attach `agent-notifier-widget.exe`, renamed to `Beekeeper.exe`, to a GitHub release.
 
-The compiler records the path of your home folder, and so your user name, in the widget. Remove it when building a release (PowerShell):
+The compiler records the path of your home folder, and so your user name, in the widget. Remove it when packaging a release, in `extension-local/` (PowerShell):
 
 ```powershell
-$env:RUSTFLAGS = "--remap-path-prefix=$HOME=~"; npm run build
+$env:RUSTFLAGS = "--remap-path-prefix=$HOME=~"; npm run package
 ```
 
 On a Mac:
 
 ```sh
-RUSTFLAGS="--remap-path-prefix=$HOME=~" npm run build
+RUSTFLAGS="--remap-path-prefix=$HOME=~" npm run package
 ```
 
 ## Upload by hand
 
-1. Run `npm run package` in `extension-local/`. It packages the host extension too.
+1. Run `npm test`, then `npm run package` in `extension-local/` as above. It builds the widget and packages the host extension too. The **Build** workflow on GitHub does the same for both systems and keeps the packages as artifacts.
 2. Open the [publisher page](https://marketplace.visualstudio.com/manage) and upload the `.vsix` file.
 
 This needs no token. The package holds the widget for the computer it was built on, `win32-x64` or `darwin-arm64`. Build it on both, and upload both files with the same version.

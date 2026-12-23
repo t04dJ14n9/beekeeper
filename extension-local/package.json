@@ -2,7 +2,7 @@
   "name": "beekeeper",
   "displayName": "Beekeeper: Notifier for Agent Swarms",
   "description": "See and answer all your Claude Code, Codex and Cursor CLI sessions in one small cross-platform widget, on Windows and macOS, local and over SSH.",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "publisher": "t04dj14n9",
   "license": "MIT",
   "icon": "icon.png",
@@ -17,7 +17,7 @@
   "contributes": {
     "commands": [
       { "command": "beekeeper.addHooks", "title": "Install Hooks on This Machine", "category": "Beekeeper" },
-      { "command": "beekeeper.start", "title": "Start Widget", "category": "Beekeeper" }
+      { "command": "beekeeper.start", "title": "Show Sessions", "category": "Beekeeper" }
     ],
     "configuration": {
       "title": "Beekeeper",
@@ -42,6 +42,7 @@
     }
   },
   "scripts": {
-    "package": "npm --prefix .. run build && node scripts/copy-widget.mjs"
+    "package": "npm --prefix ../widget run build && node scripts/copy-widget.mjs",
+    "vscode:uninstall": "node ./bin/install.js remove"
   }
 }

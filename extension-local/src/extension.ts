@@ -18,6 +18,7 @@ const HOST = 't04dj14n9.beekeeper-host';
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 let version: string;
+let hostName: string | undefined; // of the computer this window's agents run on
 let widgetPath: string;
 let hostPackage: string;
 let localHost: HostHalf | undefined; // the host half, in a local window
@@ -39,10 +40,13 @@ export function activate(context: vscode.ExtensionContext): void {
   widgetPath = context.asAbsolutePath(`bin/agent-notifier-widget${MAC ? '' : '.exe'}`);
   context.subscriptions.push(
     // Called by the host extension. False means the widget did not get the message.
-    vscode.commands.registerCommand('beekeeper.send', async (message: ToWidget) => (await connected()) && write(message)),
-    vscode.commands.registerCommand('beekeeper.start', () => {
+    vscode.commands.registerCommand('beekeeper.send', async (message: ToWidget) => {
+      if ('host' in message) hostName = message.host;
+      return (await connected()) && write(message);
+    }),
+    vscode.commands.registerCommand('beekeeper.start', async () => {
       stopped = false;
-      return connected();
+      if (await connected()) write({ type: 'show' });
     }),
     vscode.commands.registerCommand('beekeeper.focusWindow', focusWindow),
     vscode.commands.registerCommand('beekeeper.addHooks', addHooks),
@@ -51,11 +55,7 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
   );
   context.subscriptions.push(vscode.window.onDidChangeWindowState(reportFocus));
-  // Lets a hook on this PC start the widget when no VS Code is open, and the widget find VS Code's own Node.js.
-  const base = path.join(os.homedir(), '.agent-notifier');
-  mkdir(base, { recursive: true, mode: 0o700 })
-    .then(() => writeFile(path.join(base, 'widget.json'), JSON.stringify({ path: widgetPath, node: process.execPath })))
-    .finally(connected);
+  connected();
   // In an SSH window the host half runs only on the host, but the hooks on this computer need their scripts too.
   if (vscode.env.remoteName) (require(context.asAbsolutePath('bin/install.js')) as { writeScripts(): void }).writeScripts();
   startHost(context).catch((error) => console.error('Beekeeper:', error));
@@ -135,7 +135,10 @@ function focusWindow(): void {
 function raiseSlowly(): void {
   const { workspaceFile, workspaceFolders } = vscode.workspace;
   const target = workspaceFile ? ['--file-uri', workspaceFile.toString()] : ['--folder-uri', workspaceFolders?.[0].uri.toString() ?? ''];
-  if (!target[1]) return; // an empty window cannot be found this way
+  if (!target[1]) { // an empty window cannot be found this way
+    if (MAC) spawn('open', [path.resolve(vscode.env.appRoot, '../../..')], { stdio: 'ignore' }).on('error', () => {}); // at least the app
+    return;
+  }
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(ELECTRON|VSCODE)_/.test(name)));
   if (MAC) {
     spawn(path.join(vscode.env.appRoot, 'bin', 'code'), [...userData, ...target], { env, stdio: 'ignore' }).on('error', () => {});
@@ -153,8 +156,7 @@ export function deactivate(): void {
 
 function connected(): boolean | Promise<boolean> {
   if (socket) return true;
-  if (stopped) return false;
-  connecting ??= connect().finally(() => (connecting = undefined));
+  connecting ??= (stopped ? open() : connect()).finally(() => (connecting = undefined)); // after Quit, only join one that runs
   return connecting;
 }
 
@@ -163,23 +165,45 @@ async function connect(): Promise<boolean> {
   for (let attempt = 0; attempt < 40 && !stopped; attempt++) {
     if (await open()) return true;
     if (attempt % 8 === 0) { // again every 2 seconds: the first one exits if an older widget is still closing
-      spawn(widgetPath, ['--on-demand'], { detached: true, stdio: 'ignore' }).on('error', (error) => {
-        vscode.window.showErrorMessage(`Beekeeper could not start its widget: ${error.message}`);
-      }).unref();
+      await startWidget();
     }
     await sleep(250);
   }
   return false;
 }
 
+async function startWidget(): Promise<void> {
+  const failed = (error: Error) => {
+    stopped = true; // or every window would repeat this every 2 seconds
+    vscode.window.showErrorMessage(`Beekeeper could not start its widget: ${error.message}. Run "Beekeeper: Show Sessions" to try again.`);
+  };
+  try {
+    // Lets a hook on this PC start the widget when no VS Code is open, and the widget find VS Code's own Node.js.
+    const base = path.join(os.homedir(), '.agent-notifier');
+    await mkdir(base, { recursive: true, mode: 0o700 });
+    await writeFile(path.join(base, 'widget.json'), JSON.stringify({ path: widgetPath, node: process.execPath }));
+    spawn(widgetPath, ['--on-demand'], { detached: true, stdio: 'ignore' }).on('error', failed).unref();
+  } catch (error) {
+    failed(error as Error);
+  }
+}
+
 async function open(): Promise<boolean> {
   let endpoint: { port: number; token: string; process: number; version: string };
   try {
     endpoint = JSON.parse(await readFile(ENDPOINT, 'utf8'));
+    process.kill(endpoint.process, 0); // throws if the widget is gone. Another program may have its port by now
   } catch {
     return false;
   }
+  const attempt = net.connect(endpoint.port, '127.0.0.1');
+  const ok = await new Promise<boolean>((resolve) => {
+    attempt.once('connect', () => resolve(true));
+    attempt.on('error', () => resolve(false));
+  });
+  if (!ok) return false;
   if (isOlder(endpoint.version)) {
+    attempt.destroy();
     try {
       process.kill(endpoint.process); // left from before an update
       for (let i = 0; i < 40; i++) {
@@ -189,12 +213,6 @@ async function open(): Promise<boolean> {
     } catch {}
     return false;
   }
-  const attempt = net.connect(endpoint.port, '127.0.0.1');
-  const ok = await new Promise<boolean>((resolve) => {
-    attempt.once('connect', () => resolve(true));
-    attempt.on('error', () => resolve(false));
-  });
-  if (!ok) return false;
 
   socket = attempt;
   attempt.on('close', () => {
@@ -222,6 +240,7 @@ function receive(message: FromWidget | ToHost): void {
   }
   if (message.type === 'not raised') return raiseSlowly();
   if (message.type === 'quit') stopped = true;
+  if ('host' in message && message.host !== hostName) return; // not the business of this window's host
   // Fails when the host extension is not installed in this window, which is fine.
   vscode.commands.executeCommand('beekeeper.host.receive', message).then(undefined, () => {});
 }

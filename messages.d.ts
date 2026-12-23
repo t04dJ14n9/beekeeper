@@ -41,7 +41,9 @@ export type HostMessage =
   | { type: 'open'; host: string; ids: string[] }
   | { type: 'withdraw'; host: string; id: string }
   | { type: 'sessions'; host: string; sessions: SessionReport[] }
-  | { type: 'viewing'; host: string; sessionId: string | null };
+  | { type: 'viewing'; host: string; sessionId: string | null }
+  | { type: 'alive' } // now and then, to find out whether the widget can still be reached
+  | { type: 'not here'; host: string; sessionId: string }; // in reply to `reveal`: this window does not show that session
 
 export type ToWidget =
   | HostMessage
@@ -50,6 +52,7 @@ export type ToWidget =
   | { type: 'focused'; process: number }
   | { type: 'raise'; process: number; handle?: number; name?: string }
   | { type: 'local'; host: string }
+  | { type: 'show' } // open the list of sessions
   | { type: 'hold'; hold: boolean };
 
 /** What the user did on a card or in the list. */

@@ -22,17 +22,23 @@ interface Input {
   cwd: string;
   transcript_path: string; // Codex
   workspace_roots: string[]; // Cursor
+  agent_id?: string; // of a background agent of Claude
+  background_tasks?: { type: string }[]; // what Claude itself still waits for
   prompt?: string;
   last_assistant_message?: string;
   text: string; // Cursor's answer
   tool_name: string;
-  tool_input: { command?: string; plan?: string; file_path?: string; description?: string; questions?: Question[] };
+  tool_input: Record<string, unknown> & { questions?: Question[] };
 }
+
+const LONGEST = 20_000; // characters of a request on a card
 
 type Program = { id: number; program: string };
 type Update = Pick<Session, 'sessionId' | 'cwd' | 'agent'> & Partial<Pick<Session, 'name' | 'app' | 'status'>> & { prompt?: string };
 /** What an answer file holds: the user's reply, or a sign that they are at the session itself. */
 type Answer = { type: 'answer'; answers: Record<string, string> } | { type: 'decision'; allow: boolean } | { type: 'reveal' | 'dismiss' | 'seen' };
+
+const PATIENCE = 100; // polls without a widget: one that was just started, or a computer waking up, needs a moment
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -51,7 +57,9 @@ async function main() {
     const prompted = path.join(core.PROMPTED, path.basename(sessionId));
     if (input.hook_event_name === 'UserPromptSubmit') fs.writeFileSync(prompted, '');
     if (input.hook_event_name === 'SessionEnd') fs.rmSync(prompted, { force: true });
-    const ended = input.hook_event_name === 'Stop' && session();
+    // Claude also stops while its background agents work, and goes on by itself. An API error brings its own event.
+    const paused = input.background_tasks?.some(({ type }) => type === 'subagent' || type === 'workflow');
+    const ended = /^Stop(Failure)?$/.test(input.hook_event_name) && !paused && session();
     if (ended) {
       save({ ...item, type: 'finished', title: ended.name ?? project, text: input.last_assistant_message ?? '' });
       startWidget();
@@ -60,23 +68,28 @@ async function main() {
   }
 
   const asking = session();
-  if (!asking || (!someoneListens() && !startWidget())) return;
+  if (!asking || !startWidget()) return;
   const { tool_name: tool, tool_input: toolInput } = input;
   const title = asking.name ?? project;
-  const detail = toolInput.command ?? toolInput.plan ?? toolInput.file_path ?? JSON.stringify(toolInput, null, 1);
   const request = { ...item, hookPid: process.pid, title };
+  // Like Codex, Claude shows the prompt of a background agent only after this hook has ended.
+  const held = !!input.agent_id;
   if (tool === 'AskUserQuestion') save({ ...request, type: 'question', questions: toolInput.questions ?? [] });
-  else save({ ...request, type: 'permission', tool, detail });
+  else save({ ...request, type: 'permission', tool, detail: describe(toolInput), held });
   process.on('exit', () => core.removeItem(item.id));
   for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(signal, () => process.exit());
 
   // Claude does not tell the hook when the terminal answers first, but its session stops waiting.
-  for (let wasWaiting = false; ; await sleep(100)) {
+  for (let wasWaiting = false, missed = 0; ; await sleep(100)) {
     const answer = core.readJson<Answer>(path.join(core.ITEMS, `${item.id}.answer`));
+    if (held) {
+      missed = core.someoneListens() ? 0 : missed + 1;
+      if (missed > PATIENCE || (answer && answer.type !== 'decision')) return;
+    }
     if (answer) {
       const decision = answer.type === 'answer'
         ? { behavior: 'allow', updatedInput: { ...toolInput, answers: answer.answers } }
-        : answer.type === 'decision' && answer.allow ? { behavior: 'allow' } : { behavior: 'deny', message: 'The user denied this in Beekeeper.' };
+        : answer.type === 'decision' && answer.allow ? { behavior: 'allow', ...(tool === 'ExitPlanMode' && { updatedInput: toolInput }) } : { behavior: 'deny', message: 'The user denied this in Beekeeper.' };
       console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision } }));
       return;
     }
@@ -106,9 +119,9 @@ async function codex(input: Input): Promise<void> {
 
   // With automatic review nobody is asked.
   const reviewer = log.slice(log.lastIndexOf('"approvals_reviewer":"')).split('"')[3];
-  if (reviewer !== 'user' || (!someoneListens() && !startWidget())) return;
+  if (reviewer !== 'user' || !startWidget()) return;
   const { tool_name: tool, tool_input: toolInput } = input;
-  const detail = [toolInput.command ?? JSON.stringify(toolInput, null, 1), toolInput.description].filter(Boolean).join('\n\n');
+  const detail = describe(toolInput);
   const item = itemOf(session);
   const request = { ...item, type: 'permission' as const, tool, detail };
   // Once this hook ends, Codex asks. The card then only leads there, until Codex moves on.
@@ -118,9 +131,7 @@ async function codex(input: Input): Promise<void> {
   save({ ...request, held: true, hookPid: process.pid });
   process.on('exit', () => core.removeItem(item.id));
   for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(signal, () => process.exit());
-  const started = Date.now();
-  // A widget that was just started needs a moment to connect.
-  while (someoneListens() || Date.now() - started < 10_000) {
+  for (let missed = 0; missed < PATIENCE; missed = core.someoneListens() ? 0 : missed + 1) {
     const answer = core.readJson<Answer>(path.join(core.ITEMS, `${item.id}.answer`));
     if (answer?.type === 'decision') {
       const decision = answer.allow ? { behavior: 'allow' } : { behavior: 'deny', message: 'The user denied this in Beekeeper.' };
@@ -146,7 +157,7 @@ async function cursor(input: Input): Promise<void> {
   const session = await remember({
     sessionId, cwd, agent: 'cursor', prompt: input.prompt, ...(status && { status }),
     // Only the CLI. Its launcher is the outermost of its processes. The editor runs the same hooks.
-  }, event === 'sessionStart', (chain) => chain.findLast(({ program }) => /[\\/]cursor-agent([\\/]|$)|[\\/]agent$/.test(program)));
+  }, event === 'sessionStart', (chain) => chain.reverse().find(({ program }) => /[\\/]cursor-agent([\\/]|$)|[\\/]agent$/.test(program)));
   if (!session) return;
   if (event === 'beforeSubmitPrompt') {
     clear(sessionId);
@@ -170,7 +181,7 @@ async function remember({ prompt, ...now }: Update, started: boolean, findProces
     pid = findProcess(core.climb(process.ppid, table).map((id) => ({ id, program: table.get(id)?.program ?? '' })))?.id;
   }
   if (!pid) return undefined;
-  const session = { status: 'idle', ...old, ...now, pid, updatedAt: Date.now(), name: now.name ?? old?.name ?? prompt?.trim().split('\n')[0].slice(0, 60) };
+  const session = { status: 'idle', ...old, ...now, pid, host: core.HOST, updatedAt: Date.now(), name: now.name ?? old?.name ?? prompt?.trim().split('\n')[0].slice(0, 60) };
   core.writeAtomically(file, session);
   if (prompt !== undefined) fs.writeFileSync(path.join(core.PROMPTED, path.basename(sessionId)), '');
   return session;
@@ -202,17 +213,23 @@ function finish(session: Session, text: string | undefined): void {
 function threadName(id: string): string | undefined {
   const file = path.join(process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex'), 'session_index.jsonl');
   if (!fs.existsSync(file)) return undefined;
-  const line = fs.readFileSync(file, 'utf8').split('\n').findLast((l) => l.includes(id));
+  const line = fs.readFileSync(file, 'utf8').split('\n').reverse().find((l) => l.includes(id));
   return line && JSON.parse(line).thread_name;
 }
 
-function someoneListens(): boolean {
-  return core.list(core.LISTENERS).some((pid) => core.alive(Number(pid)));
+/** All that the user would allow, so that nothing is approved unseen. */
+function describe(toolInput: Input['tool_input']): string {
+  const text = Object.entries(toolInput).map(([name, value]) => {
+    const shown = typeof value === 'string' ? value : JSON.stringify(value);
+    return name === 'command' || name === 'plan' ? shown : `${name}: ${shown}`;
+  }).join('\n');
+  const more = text.length - LONGEST;
+  return more > 0 ? `${text.slice(0, LONGEST)}\n\n${more} more characters are not shown here. Open the session to read them.` : text;
 }
 
-/** On the user's own PC, sessions in a plain terminal need the widget even with no VS Code open. */
+/** On the user's own PC, sessions in a plain terminal need the widget even with no VS Code open. False if there is none. */
 function startWidget(): boolean {
-  if (someoneListens()) return true;
+  if (core.someoneListens()) return true;
   const widget = core.readJson<{ path: string }>(path.join(core.BASE, 'widget.json'))?.path; // written by the local extension
   if (!widget || !fs.existsSync(widget)) return false;
   spawn(widget, ['--on-demand'], { detached: true, stdio: 'ignore' }).unref();

@@ -8,6 +8,7 @@ const MAC = navigator.userAgent.includes('Macintosh'); // there everything folds
 const TAB_HEIGHT = 36;
 const AGENTS = { codex: 'Codex · ', cursor: 'Cursor · ' }; // Claude goes without saying
 const config = { foldAfterSeconds: 10, edge: 'right', foldTo: 'both', sound: false };
+Object.assign(config, JSON.parse(localStorage.config ?? '{}')); // as last set, for when no VS Code is open to tell
 let configured = false;
 let rangAt = -Infinity;
 const cards = new Map(); // key -> { message, element }
@@ -18,6 +19,7 @@ const content = document.getElementById('content');
 const list = document.getElementById('queue');
 const sessionList = document.getElementById('sessions');
 const tab = document.getElementById('tab');
+const notice = document.getElementById('notice');
 let localHost; // this PC, once its own reporter has connected
 let expanded = false; // opened by the user, so list every session too
 const viewing = new Map(); // VS Code window's connection -> the session on screen there
@@ -25,6 +27,7 @@ let folded = false;
 let timer;
 let movedAt = 0;
 let layout;
+let wanted; // the session the user is opening, and who does not have it
 let hidden = true; // the whole window
 let pointed = []; // on a Mac, the elements under the pointer
 
@@ -42,6 +45,7 @@ function receive(message) {
   if (message.type === 'config') {
     const wasSilent = !config.sound;
     for (const name of Object.keys(config)) config[name] = message[name] ?? config[name];
+    localStorage.config = JSON.stringify(config);
     if (configured && wasSilent) ring(true); // lets the user hear what they just turned on
     configured = true;
     startCountdown();
@@ -64,6 +68,14 @@ function receive(message) {
   }
   if (message.type === 'local') {
     localHost = message.host;
+    return;
+  }
+  if (message.type === 'show') {
+    showEverything();
+    return;
+  }
+  if (message.type === 'not here') {
+    notHere(message, message.connection);
     return;
   }
   const key = keyOf(message);
@@ -132,18 +144,35 @@ const from = ({ agent, project, host }) => `${AGENTS[agent] ?? ''}${project} · 
 function openButton(key, keep) {
   const button = el('button', { textContent: 'Open' });
   button.onclick = () => {
-    openInApp(cards.get(key).message);
+    const { message } = cards.get(key);
+    openInApp({ ...message, name: message.title });
     reply(key, { type: 'reveal' }, keep);
   };
   return button;
 }
 
 // What VS Code cannot open: threads of the Codex desktop app, and this PC's plain terminals.
-function openInApp({ host, sessionId }) {
+function openInApp({ host, sessionId, name }) {
+  wanted = { session: sessionOf({ host, sessionId }), name, without: new Set() };
   const session = [...reports.values()].filter((r) => r.host === host).flatMap((r) => r.sessions)
     .find((s) => s.sessionId === sessionId && s.pid); // a window with an older extension reports no process
   if (session?.app === 'desktop') invoke('open_codex_thread', { id: sessionId });
-  else if (session && host === localHost) invoke('raise_terminal', { process: session.pid, name: session.name });
+  else if (session && host === localHost) {
+    invoke('raise_terminal', { process: session.pid, name: session.name }).then((raised) => raised || notHere({ host, sessionId }, 'terminal'));
+  }
+}
+
+// Every window of that computer has to say so, and on this one the terminals too. Older versions say nothing.
+function notHere(message, where) {
+  if (wanted?.session !== sessionOf(message)) return;
+  wanted.without.add(where);
+  const places = [...reports].filter(([, { host }]) => host === message.host).map(([connection]) => connection);
+  if (message.host === localHost) places.push('terminal');
+  if (!places.every((place) => wanted.without.has(place))) return;
+  notice.textContent = `“${wanted.name}” is not open in any window here. Its window may have been closed, or it is open on another computer.`;
+  notice.hidden = false;
+  wanted = undefined;
+  open();
 }
 
 function finished(key, message) {
@@ -192,7 +221,8 @@ function question(key, message) {
 
 async function reply(key, message, keep = false) {
   const { message: { host, id, sessionId }, element } = cards.get(key);
-  const delivered = await invoke('send', { message: { ...message, host, id, sessionId } });
+  const reachable = [...reports.values()].some((report) => report.host === host);
+  const delivered = reachable && (await invoke('send', { message: { ...message, host, id, sessionId } }));
   if (!delivered && message.type !== 'dismiss') {
     element.querySelector('.error')?.remove();
     element.append(el('p', { className: 'error', textContent: 'VS Code is not connected. Answer in the terminal.' }));
@@ -218,6 +248,7 @@ function open() {
 function fold() {
   folded = true;
   expanded = false;
+  notice.hidden = true;
   update();
 }
 
@@ -263,7 +294,7 @@ function update() {
   tab.textContent = count;
   tab.classList.toggle('waiting', waiting > 0);
   tab.classList.toggle('left', config.edge === 'left');
-  const hide = folded ? count === 0 || MAC || config.foldTo === 'tray' : count === 0 && !expanded;
+  const hide = folded ? count === 0 || MAC || config.foldTo === 'tray' : count === 0 && !expanded && notice.hidden;
   const height = folded ? TAB_HEIGHT : content.offsetHeight + 2; // and the panel's border
   hidden = hide;
   const placed = hide ? invoke('hide') : invoke('show', { tab: folded, height, left: config.edge === 'left' });
@@ -303,7 +334,7 @@ document.getElementById('hide').onclick = () => {
 };
 
 // VS Code windows report what they show. A plain terminal can't, but Claude puts the session's name in its title.
-setInterval(async () => {
+if (!MAC) setInterval(async () => { // a Mac does not tell other programs' titles
   if (!localHost) return;
   const title = await invoke('foreground_title');
   const session = [...reports.values()].filter(({ host }) => host === localHost).flatMap(({ sessions }) => sessions)
