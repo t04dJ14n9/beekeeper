@@ -13,7 +13,7 @@ graph LR
     H <--> F[Files in ~/.agent-notifier]
     F <--> R[Host extension]
   end
-  subgraph Windows PC
+  subgraph Your PC or Mac
     U[Local extension] <--> W[Widget]
     W <--> S[standalone.js]
     S <--> G[Files in ~/.agent-notifier]
@@ -35,7 +35,7 @@ graph LR
 
 ```jsonc
 // to the widget
-{"type":"config","foldAfterSeconds":10,"edge":"right","foldTo":"both"}   // edge | tray | both
+{"type":"config","foldAfterSeconds":10,"edge":"right","foldTo":"both","sound":false}   // edge | tray | both
 {"type":"finished","id":"…","host":"…","sessionId":"…","project":"…","title":"…","text":"…"}
 {"type":"question","id":"…","host":"…","sessionId":"…","project":"…","questions":[/* Claude's questions array */]}
 {"type":"permission","id":"…","host":"…","sessionId":"…","project":"…","tool":"Bash","detail":"touch a.txt"}
@@ -62,7 +62,7 @@ graph LR
 
 Every window on one host sees the same files, so the widget must ignore a repeated `host` + `id`. Its replies go to every connected window, so writing an answer twice must be harmless.
 
-The widget listens on a random `127.0.0.1` port and writes `{"port":…,"token":"…"}` to `%LOCALAPPDATA%\agent-notifier\endpoint.json`. The first line on a connection must be `{"type":"hello","token":"…"}`, within 5 seconds.
+The widget listens on a random `127.0.0.1` port and writes `{"port":…,"token":"…"}` to `%LOCALAPPDATA%\agent-notifier\endpoint.json`, or on a Mac to `~/Library/Application Support/agent-notifier/endpoint.json`. The first line on a connection must be `{"type":"hello","token":"…"}`, within 5 seconds.
 
 The two extensions call each other with VS Code commands. The host extension sends with `beekeeper.send(message)`, which returns whether the widget got it. It must register `beekeeper.host.receive(message)` for the replies.
 
@@ -199,9 +199,40 @@ Still open:
 - Claude's VS Code chat tab: answering it, viewing it and opening it.
 - Free-text answers ("Type something else"). The format is not documented, and the widget never takes keyboard focus.
 - Permission prompts in parallel: one answered in the terminal clears its card only when the session stops waiting.
-- Mac: the reporter and hook should run there, but the widget is not built for it and opening a Terminal window is not written.
+- Mac: see [below](#mac).
 
 For tests over SSH, close VS Code windows normally. A killed window leaves its extension host running on the server for hours.
+
+## Mac
+
+Tested on 2026-12-23 with macOS 27.3 on Apple silicon, three displays and VS Code 1.151.1. The sessions were made up, but the hook, reporter, widget and packaged extension were real.
+
+How it differs from Windows:
+
+- The menu bar icon is the widget's only home. Cards hang from it, on the screen in use, and fold back into it, so `edge` and `foldTo` have no effect.
+- The icon is a template image, which macOS recolours to suit the menu bar, and the count is its title. While an agent waits, the bees are cut out of a solid tile. The Windows tray shows the same bees in colour, with the count on them.
+- The widget is an accessory app: no Dock icon. This must be set before the app launches. Set in Tauri's `setup`, it came after the window was made, and cards did not show over full-screen apps.
+- Starting it, showing a card and clicking a card all leave the focus where it is. For the click that takes `_setPreventsActivation:`, an undocumented call, since only an `NSPanel` can do it officially and Tauri makes none. Should it go away, a click takes the focus.
+- `acceptFirstMouse` is set, or the first click on a card would only select the window.
+- WebKit tells a page about the pointer only while its window has the focus. So the page asks the widget where the pointer is, ten times a second while cards show, and sets a `hover` class.
+- The sound is made with Web Audio. Close the `AudioContext` afterwards: an open one keeps a Mac from sleeping.
+- Raising a VS Code window runs its own `code --folder-uri <uri>`. For a session in another terminal the widget brings its app forward.
+
+Checked with a real mouse: the icon opens and closes the list, one click on Allow reaches the hook and leaves the focus alone, a card stays while pointed at, and Quit. Checked through the accessibility interface: deny, a question's answer, and Open for a VS Code terminal and for Terminal. Also: a card goes away when the terminal answers first, hides while its VS Code terminal is on screen, and shows over a full-screen app.
+
+Still open:
+
+- A real agent session, and monitors with different scales side by side.
+- Picking the right Terminal window or tab, and hiding cards for a plain terminal on screen. Both need a permission from the user.
+- Running without VS Code: the question about adding hooks and **Start at login** are Windows-only.
+- Macs with Intel, and a signed build.
+- A Codex program with a space in its path is not recognised, because `ps` separates the path from its arguments with a space too.
+
+## Set up a Mac
+
+- Git, Node.js and VS Code.
+- Rust from [rustup.rs](https://rustup.rs) or Homebrew.
+- Xcode or its command line tools (`xcode-select --install`).
 
 ## Set up Windows
 
@@ -215,7 +246,7 @@ For tests over SSH, close VS Code windows normally. A killed window leaves its e
 ## Later: other agents and systems
 
 - **Other agents:** see [AGENTS.md](AGENTS.md).
-- **Mac:** menu bar icon. **Linux:** GNOME has no built-in tray, and window placement on Wayland is untested.
+- **Linux:** GNOME has no built-in tray, and window placement on Wayland is untested.
 
 ## Projects to learn from
 

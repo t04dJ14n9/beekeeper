@@ -10,12 +10,18 @@ The compiler records the path of your home folder, and so your user name, in the
 $env:RUSTFLAGS = "--remap-path-prefix=$HOME=~"; npm run build
 ```
 
+On a Mac:
+
+```sh
+RUSTFLAGS="--remap-path-prefix=$HOME=~" npm run build
+```
+
 ## Upload by hand
 
 1. Run `npm run package` in `extension-local/`. It packages the host extension too.
 2. Open the [publisher page](https://marketplace.visualstudio.com/manage) and upload the `.vsix` file.
 
-This needs no token. The package is built for `win32-x64` only.
+This needs no token. The package holds the widget for the computer it was built on, `win32-x64` or `darwin-arm64`. Build it on both, and upload both files with the same version.
 
 ## Upload from the command line
 
@@ -23,7 +29,7 @@ This needs no token. The package is built for `win32-x64` only.
 
 ## Upload from GitHub Actions
 
-Trusted publishing needs no stored token. Add a policy on the publisher's **Trusted Publishing** tab, give the job `id-token: write`, and run `npx @vscode/vsce publish --oidc`. It needs vsce 4 and Node.js 22 or later. The widget must be built on a Windows runner.
+Trusted publishing needs no stored token. Add a policy on the publisher's **Trusted Publishing** tab, give the job `id-token: write`, and run `npx @vscode/vsce publish --oidc`. It needs vsce 4 and Node.js 22 or later. The widget must be built on a Windows runner and on a Mac runner.
 
 ## Versions
 

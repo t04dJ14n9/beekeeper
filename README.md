@@ -1,6 +1,6 @@
 # Beekeeper: Notifier for Agent Swarms
 
-An agent notifier to better swarm it: one small Windows widget for all your Claude Code, Codex and Cursor CLI sessions, on your PC and over SSH. It tells you when one has finished or needs you, and lets you answer without switching windows.
+An agent notifier to better swarm it: one small cross-platform widget for all your Claude Code, Codex and Cursor CLI sessions, on Windows and macOS, local and over SSH. It tells you when one has finished or needs you, and lets you answer without switching windows.
 
 ![A question from an agent appears as a card and is answered there](docs/images/answer.gif)
 
@@ -8,9 +8,10 @@ An agent notifier to better swarm it: one small Windows widget for all your Clau
 
 - **Answers from the card.** Allow or deny a command, or pick from a question's options. The card never takes your keyboard focus.
 - **Queues what you missed.** Requests come first, then finished sessions you have not looked at. Nothing pops up for a session already on your screen.
-- **Lists every session.** Click the tab at the edge of the screen or the tray icon.
-- **Goes there.** Click a session to bring up its VS Code terminal, tmux pane, Windows Terminal tab or chat.
+- **Lists every session.** Click the menu bar icon on a Mac. On Windows, click the tray icon or the tab at the edge of the screen.
+- **Goes there.** Click a session to bring up its VS Code terminal, tmux pane, Windows Terminal tab or chat. For other terminals on a Mac it brings up the app, not yet the exact window.
 - **Stays out of the way.** Cards fold after 10 seconds, or when you click Hide.
+- **Makes a sound, if you like.** Turn on `beekeeper.sound` for two soft notes: rising when an agent waits for you, falling when one has finished.
 
 ![Cards fold to the edge of the screen, and the list shows every session](docs/images/sessions.gif)
 
@@ -18,7 +19,7 @@ It follows your light or dark theme:
 
 ![The widget in light and dark](docs/images/themes.png)
 
-*The recordings show the real widget with made-up sessions, on a drawn background.*
+*The recordings show the real widget on Windows with made-up sessions, on a drawn background. On a Mac the cards hang from the menu bar icon.*
 
 ## How it works
 
@@ -28,7 +29,7 @@ graph TB
     A[Agent] --> H[Hook]
     H <--> R[Host extension]
   end
-  subgraph pc[Windows PC]
+  subgraph pc[Your PC or Mac]
     L[Local extension] <--> W[Widget]
     W <--> S[Local reporter]
     S <--> K[Hook]
@@ -37,7 +38,7 @@ graph TB
   R <-->|VS Code connection| L
 ```
 
-The agent runs a small hook when it finishes or needs you. On an SSH host, the message travels through the connection VS Code already has, so there are no extra ports or tunnels. On the PC it works even with VS Code closed.
+The agent runs a small hook when it finishes or needs you. On an SSH host, the message travels through the connection VS Code already has, so there are no extra ports or tunnels. On your own computer it works even with VS Code closed.
 
 What happens when an agent asks:
 
@@ -72,7 +73,7 @@ Folding or ignoring a card never answers it. If the widget is not running, the a
 
 Other agents, such as CodeBuddy, Copilot CLI and opencode, are not supported yet. [docs/AGENTS.md](docs/AGENTS.md) lists what each one allows.
 
-The widget runs on Windows only. Agents can run on Windows or on Linux over Remote-SSH. Known gaps are listed in the [design notes](docs/DESIGN.md#status).
+The widget runs on Windows (x64) and on Macs with Apple silicon. Agents can run on Windows, on macOS, or on Linux over Remote-SSH. Known gaps are listed in the [design notes](docs/DESIGN.md#status).
 
 ## Install
 
@@ -88,9 +89,9 @@ Needed for agents on SSH hosts, and for opening a session's VS Code terminal or 
 
 Nothing else is needed: the hooks can use the Node.js that comes with VS Code.
 
-### Standalone
+### Standalone (Windows)
 
-For agents in plain terminals on this PC, without the extension.
+For agents in plain terminals on this PC, without the extension. A Mac needs the extension for now.
 
 1. Download `Beekeeper.exe` from the [latest release](https://github.com/t04dJ14n9/beekeeper/releases/latest) and put it where it can stay.
 2. Run it. It asks before adding its hooks. The file is not signed, so Windows may warn you first.
@@ -117,7 +118,7 @@ Sessions started before the hooks were added appear in the list but send no card
 
 ## Build
 
-With Node.js and the [Windows tools](docs/DESIGN.md#set-up-windows) installed:
+With Node.js and the tools for [Windows](docs/DESIGN.md#set-up-windows) or a [Mac](docs/DESIGN.md#set-up-a-mac) installed:
 
 ```sh
 npm install
@@ -125,7 +126,7 @@ cd widget && npm install && npm run build
 cd ../extension-local && npm run package
 ```
 
-To try the widget with made-up events, start `widget/src-tauri/target/release/agent-notifier-widget.exe` and run `npm run send` in `widget/` within 15 seconds. It exits 15 seconds after its last connection closes.
+To try the widget with made-up events, start `widget/src-tauri/target/release/agent-notifier-widget` (`.exe` on Windows) and run `npm run send` in `widget/` within 15 seconds. It exits 15 seconds after its last connection closes.
 
 See [docs/DESIGN.md](docs/DESIGN.md) for the design, and [docs/PUBLISHING.md](docs/PUBLISHING.md) for releases.
 

@@ -3,6 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { connect } from 'node:net';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 
@@ -20,7 +21,8 @@ const events = {
   permission: { type: 'permission', ...from, title: 'Create a file', tool: 'Bash', detail: 'touch a.txt' },
 };
 
-const { port, token } = JSON.parse(readFileSync(join(process.env.LOCALAPPDATA, 'agent-notifier', 'endpoint.json'), 'utf8'));
+const data = process.platform === 'darwin' ? join(homedir(), 'Library', 'Application Support') : process.env.LOCALAPPDATA;
+const { port, token } = JSON.parse(readFileSync(join(data, 'agent-notifier', 'endpoint.json'), 'utf8'));
 const socket = connect(port, '127.0.0.1');
 const write = (message) => socket.write(JSON.stringify(message) + '\n');
 write({ type: 'hello', token });

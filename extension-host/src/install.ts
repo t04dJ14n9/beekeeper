@@ -16,7 +16,7 @@ const CURSOR_EVENTS = ['sessionStart', 'beforeSubmitPrompt', 'afterAgentResponse
 const windows = process.platform === 'win32';
 
 /** What the hooks run. Its path never changes, while VS Code's own Node.js moves with every update. */
-export function writeLauncher(): void {
+function writeLauncher(): void {
   const node = process.execPath;
   if (windows) {
     // An installed Node.js comes first here, since a waiting hook would keep Code.exe in use during an update.
@@ -39,6 +39,13 @@ node='${node.replaceAll("'", "'\\''")}'
 ELECTRON_RUN_AS_NODE=1 exec "$node" "\${0%/*}/hook.js" "$@"
 `, { mode: 0o700 });
   fs.renameSync(`${launcher}.${process.pid}`, launcher); // a hook may be starting right now
+}
+
+/** Puts what the hooks run in a stable place, since the extension's own folder changes with each version. */
+export function writeScripts(): void {
+  core.prepare();
+  for (const name of ['core.js', 'hook.js']) fs.copyFileSync(path.join(__dirname, name), path.join(core.BASE, name));
+  writeLauncher();
 }
 
 /** Forward slashes work in Git Bash, cmd and PowerShell alike. PowerShell cannot run a quoted path. */

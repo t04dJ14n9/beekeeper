@@ -1,9 +1,15 @@
+import { chime } from './chime.js';
+import { menuBarIcon, trayIcon } from './swarm.js';
+
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 
+const MAC = navigator.userAgent.includes('Macintosh'); // there everything folds into the menu bar icon
 const TAB_HEIGHT = 36;
 const AGENTS = { codex: 'Codex · ', cursor: 'Cursor · ' }; // Claude goes without saying
-const config = { foldAfterSeconds: 10, edge: 'right', foldTo: 'both' };
+const config = { foldAfterSeconds: 10, edge: 'right', foldTo: 'both', sound: false };
+let configured = false;
+let rangAt = -Infinity;
 const cards = new Map(); // key -> { message, element }
 const seen = new Set(); // every VS Code window reports the same events
 const reports = new Map(); // connection -> { host, sessions }, every live session there
@@ -19,6 +25,8 @@ let folded = false;
 let timer;
 let movedAt = 0;
 let layout;
+let hidden = true; // the whole window
+let pointed = []; // on a Mac, the elements under the pointer
 
 const keyOf = ({ host, id }) => JSON.stringify([host, id]);
 const sessionOf = ({ host, sessionId }) => JSON.stringify([host, sessionId]);
@@ -32,7 +40,10 @@ function el(tag, props = {}, ...children) {
 
 function receive(message) {
   if (message.type === 'config') {
+    const wasSilent = !config.sound;
     for (const name of Object.keys(config)) config[name] = message[name] ?? config[name];
+    if (configured && wasSilent) ring(true); // lets the user hear what they just turned on
+    configured = true;
     startCountdown();
     update();
     return;
@@ -77,7 +88,18 @@ function receive(message) {
   list.insertBefore(element, message.type === 'finished' ? null : (firstFinished?.element ?? null));
   cards.set(key, { message, element });
   if (onScreen(message)) update();
-  else open().then(() => element.scrollIntoView({ block: 'nearest' }));
+  else {
+    ring(message.type !== 'finished');
+    open().then(() => element.scrollIntoView({ block: 'nearest' }));
+  }
+}
+
+function ring(waiting) {
+  if (!config.sound || performance.now() - rangAt < 1000) return; // several cards at once make one sound
+  rangAt = performance.now();
+  const audio = new AudioContext();
+  chime(audio, waiting);
+  setTimeout(() => audio.close(), 2000); // while one is open, a Mac does not go to sleep
 }
 
 // Seeing a session takes its result out of the queue. Its question only hides, until you look away.
@@ -241,41 +263,39 @@ function update() {
   tab.textContent = count;
   tab.classList.toggle('waiting', waiting > 0);
   tab.classList.toggle('left', config.edge === 'left');
-  const hide = folded ? count === 0 || config.foldTo === 'tray' : count === 0 && !expanded;
+  const hide = folded ? count === 0 || MAC || config.foldTo === 'tray' : count === 0 && !expanded;
   const height = folded ? TAB_HEIGHT : content.offsetHeight + 2; // and the panel's border
+  hidden = hide;
   const placed = hide ? invoke('hide') : invoke('show', { tab: folded, height, left: config.edge === 'left' });
   const now = JSON.stringify([hide, height, queue.map(({ message }) => keyOf(message))]);
   if (now !== layout) movedAt = performance.now();
   layout = now;
 
   invoke('set_tray', {
-    visible: config.foldTo !== 'edge',
-    ...drawIcon(count, waiting > 0),
+    visible: MAC || config.foldTo !== 'edge',
+    ...(MAC ? menuBarIcon(waiting > 0) : trayIcon(count, waiting > 0)),
+    title: count ? String(count) : '',
     tooltip: `Beekeeper: ${waiting} waiting, ${count - waiting} finished`,
   });
   return placed;
 }
 
-function drawIcon(count, waiting) {
-  const size = 32;
-  const context = Object.assign(document.createElement('canvas'), { width: size, height: size }).getContext('2d');
-  context.fillStyle = waiting ? '#d9480f' : count ? '#404040' : '#808080';
-  context.beginPath();
-  context.arc(size / 2, size / 2, size / 2, 0, 2 * Math.PI);
-  context.fill();
-  if (count) {
-    context.fillStyle = '#fff';
-    context.font = `600 ${count > 9 ? 18 : 24}px "Segoe UI"`;
-    context.textAlign = 'center';
-    context.textBaseline = 'middle';
-    context.fillText(count, size / 2, size / 2 + 1);
-  }
-  return { rgba: [...context.getImageData(0, 0, size, size).data], size };
+// Does by hand what the browser does elsewhere: a Mac tells a page about the pointer only while its window has the focus.
+async function followPointer() {
+  const at = hidden ? null : await invoke('pointer');
+  const now = [];
+  for (let node = at && document.elementFromPoint(...at); node; node = node.parentElement) now.push(node);
+  for (const node of pointed) node.classList.toggle('hover', now.includes(node));
+  for (const node of now) node.classList.add('hover');
+  if (now.length) clearTimeout(timer);
+  else if (pointed.length && !folded) startCountdown();
+  pointed = now;
 }
 
 // Pointing at the cards stops the countdown. Leaving starts it again from the beginning.
 document.addEventListener('mousemove', () => clearTimeout(timer));
 document.documentElement.addEventListener('mouseleave', () => folded || startCountdown());
+if (MAC) setInterval(followPointer, 100);
 tab.onclick = showEverything;
 document.getElementById('hide').onclick = () => {
   clearTimeout(timer);
@@ -302,6 +322,6 @@ panel.addEventListener('click', (event) => {
 }, true);
 
 await listen('message', ({ payload }) => receive(payload));
-await listen('open', showEverything);
+await listen('open', () => (MAC && expanded ? fold() : showEverything())); // a second click closes it, as with a menu
 update();
 await invoke('ready');

@@ -7,7 +7,7 @@ import * as vscode from 'vscode';
 import type { ToHost } from '../../messages';
 import * as core from './core';
 import type { Session } from './core';
-import { addAllHooks, hookFiles, writeLauncher } from './install';
+import { addAllHooks, hookFiles, writeScripts } from './install';
 
 const run = promisify(execFile);
 const parents = new Map<number, Promise<number[]>>(); // process -> itself and its parents, which never change
@@ -25,9 +25,7 @@ export function activate(context: vscode.ExtensionContext): void {
       return false; // the local extension is not installed or not ready
     }
   });
-  // A stable path for the hooks, since the extension's own folder changes with each version.
-  for (const name of ['core.js', 'hook.js']) fs.copyFileSync(path.join(__dirname, name), path.join(core.BASE, name));
-  writeLauncher();
+  writeScripts();
 
   const timer = setInterval(update, 500);
   const inEditor = (event: vscode.TextEditorSelectionChangeEvent) => {

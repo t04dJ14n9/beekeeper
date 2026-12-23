@@ -13,6 +13,7 @@ name = "agent-notifier-widget"
 version = "0.6.0"
 dependencies = [
  "getrandom 0.3.4",
+ "objc2",
  "serde_json",
  "tauri",
  "tauri-build",

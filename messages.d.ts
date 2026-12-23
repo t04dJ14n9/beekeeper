@@ -46,7 +46,7 @@ export type HostMessage =
 export type ToWidget =
   | HostMessage
   | { type: 'hello'; token: string | undefined }
-  | { type: 'config'; foldAfterSeconds: number; edge: string; foldTo: string }
+  | { type: 'config'; foldAfterSeconds: number; edge: string; foldTo: string; sound: boolean }
   | { type: 'focused'; process: number }
   | { type: 'raise'; process: number; handle?: number; name?: string }
   | { type: 'local'; host: string }

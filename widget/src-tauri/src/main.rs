@@ -16,10 +16,15 @@ use tauri::{
     image::Image,
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, RunEvent, State, WebviewWindow, WindowEvent,
+    AppHandle, Emitter, Manager, RunEvent, State, WebviewWindow, WindowEvent,
 };
+#[cfg(target_os = "macos")]
+use tauri::{LogicalPosition, LogicalSize};
+#[cfg(not(target_os = "macos"))]
+use tauri::{PhysicalPosition, PhysicalSize};
 
 const PANEL_WIDTH: f64 = 348.0;
+#[cfg(not(target_os = "macos"))]
 const TAB_WIDTH: f64 = 32.0;
 /// Space between the panel and the edge of the screen.
 const MARGIN: f64 = 12.0;
@@ -470,6 +475,8 @@ mod native {
 
 #[cfg(not(windows))]
 mod native {
+    use std::{collections::HashMap, process::Command};
+
     pub fn let_others_come_forward() {}
     pub fn foreground_of(_: Option<u64>) -> Option<u64> {
         None
@@ -477,8 +484,32 @@ mod native {
     pub fn raise(_: Option<u64>, _: Option<u64>, _: &str) -> bool {
         false
     }
-    pub fn raise_terminal(_: u32, _: &str) -> Option<()> {
-        None
+    /// Brings forward the Mac app whose terminal this process runs in. Picking its window or tab would need the
+    /// user's permission to control that app. VS Code's own terminals are left to the extension.
+    pub fn raise_terminal(process: u32, _: &str) -> Option<()> {
+        let output = Command::new("ps").args(["-axo", "pid=,ppid=,comm="]).output().ok()?;
+        let text = String::from_utf8_lossy(&output.stdout);
+        let processes: HashMap<u32, (u32, &str)> = text
+            .lines()
+            .filter_map(|line| {
+                let (id, rest) = line.trim_start().split_once(' ')?;
+                let (parent, program) = rest.trim_start().split_once(' ')?;
+                Some((id.parse().ok()?, (parent.parse().ok()?, program)))
+            })
+            .collect();
+        let mut id = process;
+        let app = loop {
+            let (parent, program) = processes.get(&id)?;
+            // The outermost app: VS Code's helpers are apps inside it.
+            if let Some((app, _)) = program.split_once(".app/Contents/") {
+                break format!("{app}.app");
+            }
+            id = *parent;
+        };
+        if ["Visual Studio Code.app", "Visual Studio Code - Insiders.app", "Cursor.app"].iter().any(|name| app.ends_with(name)) {
+            return None;
+        }
+        Command::new("open").arg(app).status().ok()?.success().then_some(())
     }
     pub fn show_tray_icon() -> Option<()> {
         None
@@ -496,7 +527,7 @@ mod native {
 #[tauri::command]
 fn open_codex_thread(id: String) {
     if id.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
-        let _ = Command::new("explorer").arg(format!("codex://threads/{id}")).spawn();
+        let _ = Command::new(if cfg!(target_os = "macos") { "open" } else { "explorer" }).arg(format!("codex://threads/{id}")).spawn();
     }
 }
 
@@ -536,7 +567,61 @@ fn hide(window: WebviewWindow) -> tauri::Result<()> {
     window.hide()
 }
 
+/// Shows the window over full-screen apps too, and lets a click on it leave the focus where it is. Only panels can do
+/// the second officially, and Tauri makes none. Without that undocumented call a click takes the focus.
+#[cfg(target_os = "macos")]
+fn behave_like_a_panel(window: &WebviewWindow) -> tauri::Result<()> {
+    use objc2::{msg_send, runtime::AnyObject, sel};
+    let window: *mut AnyObject = window.ns_window()?.cast();
+    const FULL_SCREEN_AUXILIARY: usize = 1 << 8; // of NSWindowCollectionBehavior
+    unsafe {
+        let behavior: usize = msg_send![window, collectionBehavior];
+        let _: () = msg_send![window, setCollectionBehavior: behavior | FULL_SCREEN_AUXILIARY];
+        if msg_send![window, respondsToSelector: sel!(_setPreventsActivation:)] {
+            let _: () = msg_send![window, _setPreventsActivation: true];
+        }
+    }
+    Ok(())
+}
+
+/// Hangs the window from the menu bar icon, on the screen in use. A Mac has no edge tab.
+#[cfg(target_os = "macos")]
+fn place(window: &WebviewWindow, _tab: bool, height: f64, _left: bool) -> tauri::Result<()> {
+    const GAP: f64 = 6.0;
+    // The right end of the icon: the left one moves with the number beside it.
+    let icon = window.app_handle().tray_by_id("tray").and_then(|tray| tray.rect().ok()?).map(|rect| {
+        let (position, size) = (rect.position.to_physical::<f64>(1.0), rect.size.to_physical::<f64>(1.0));
+        (position.x + size.width, position.y + size.height / 2.0)
+    });
+    let monitors = window.available_monitors()?;
+    let under_icon = icon.and_then(|(right, y)| {
+        let holds = |start: i32, length: u32, at: f64| (start as f64..=start as f64 + length as f64).contains(&at);
+        let monitor = monitors.iter().find(|m| {
+            holds(m.position().x, m.size().width, right) && holds(m.position().y, m.size().height, y)
+        })?;
+        Some((monitor.clone(), right))
+    });
+    // The menu bar hides icons it has no room for.
+    let Some((monitor, right)) = under_icon.or(window.primary_monitor()?.map(|m| (m, f64::MAX))) else {
+        return Ok(());
+    };
+    let scale = monitor.scale_factor();
+    let area = monitor.work_area();
+    let (left, top) = (area.position.x as f64 / scale, area.position.y as f64 / scale);
+    let (width, limit) = (area.size.width as f64 / scale, area.size.height as f64 / scale * 0.8);
+    let x = (right / scale - PANEL_WIDTH).clamp(left + MARGIN, left + width - PANEL_WIDTH - MARGIN);
+    // Once shown it stays put, since the icon shifts for a moment whenever its number changes.
+    let position = if window.is_visible()? {
+        window.outer_position()?.to_logical(window.scale_factor()?)
+    } else {
+        LogicalPosition::new(x, top + GAP)
+    };
+    window.set_size(LogicalSize::new(PANEL_WIDTH, height.ceil().min(limit)))?;
+    window.set_position(position) // last, since resizing a hidden window moves its top
+}
+
 /// Puts the window against the edge of the primary monitor, centred vertically.
+#[cfg(not(target_os = "macos"))]
 fn place(window: &WebviewWindow, tab: bool, height: f64, left: bool) -> tauri::Result<()> {
     let Some(monitor) = window.primary_monitor()? else {
         return Ok(());
@@ -554,11 +639,28 @@ fn place(window: &WebviewWindow, tab: bool, height: f64, left: bool) -> tauri::R
     window.set_size(PhysicalSize::new(width, height))
 }
 
+/// Where the pointer is on the page, if it is on it. A Mac tells the page only while its window has the focus.
+#[tauri::command]
+fn pointer(window: WebviewWindow) -> tauri::Result<Option<(f64, f64)>> {
+    let Some(primary) = window.primary_monitor()? else {
+        return Ok(None);
+    };
+    // There the pointer is scaled like the primary monitor, and the window like its own.
+    let at = window.cursor_position()?.to_logical::<f64>(primary.scale_factor());
+    let scale = window.scale_factor()?;
+    let corner = window.outer_position()?.to_logical::<f64>(scale);
+    let size = window.outer_size()?.to_logical::<f64>(scale);
+    let (x, y) = (at.x - corner.x, at.y - corner.y);
+    Ok(((0.0..size.width).contains(&x) && (0.0..size.height).contains(&y)).then_some((x, y)))
+}
+
 /// The page draws the icon, because it already has fonts and a canvas.
 #[tauri::command]
-fn set_tray(app: AppHandle, visible: bool, rgba: Vec<u8>, size: u32, tooltip: String) -> tauri::Result<()> {
+fn set_tray(app: AppHandle, visible: bool, rgba: Vec<u8>, size: u32, title: String, tooltip: String) -> tauri::Result<()> {
     let tray = app.tray_by_id("tray").expect("created in setup");
-    tray.set_icon(Some(Image::new_owned(rgba, size, size)))?;
+    // A Mac recolours a template icon to suit the menu bar. Only a Mac shows the title, in the menu bar's own font.
+    tray.set_icon_templated(Some(Image::new_owned(rgba, size, size)))?;
+    tray.set_title(Some(title))?;
     tray.set_tooltip(Some(tooltip))?;
     tray.set_visible(visible)
 }
@@ -583,11 +685,22 @@ fn lock(app: &AppHandle) -> Result<File, Box<dyn std::error::Error>> {
 }
 
 fn main() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // A hook may start it at any time, and that must not take the focus.
+    #[cfg(target_os = "macos")]
+    let builder = builder.activate_ignoring_other_apps(false);
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+    let mut app = builder
         .manage(Clients::default())
         .manage(View::default())
-        .invoke_handler(tauri::generate_handler![ready, foreground_title, open_codex_thread, raise_terminal, send, show, hide, set_tray])
+        .invoke_handler(tauri::generate_handler![ready, foreground_title, open_codex_thread, raise_terminal, send, show, hide, pointer, set_tray])
         .setup(|app| {
+            #[cfg(target_os = "macos")]
+            {
+                let window = app.get_webview_window("main").expect("in the configuration");
+                window.set_shadow(true)?;
+                behave_like_a_panel(&window)?;
+            }
             let Ok(lock) = lock(app.handle()) else {
                 if standalone::is_on() {
                     // On its own thread: a message box here would let window events in before the app is ready.
@@ -650,12 +763,16 @@ fn main() {
             }
         })
         .build(tauri::generate_context!())
-        .expect("could not start the widget")
-        .run(|app, event| {
-            if let RunEvent::Exit = event {
-                if let Ok(dir) = app.path().app_local_data_dir() {
-                    let _ = fs::remove_file(dir.join("endpoint.json"));
-                }
+        .expect("could not start the widget");
+    // No Dock icon, and showing a card does not take the focus. Set before the window exists, or macOS keeps it out of
+    // the Spaces of full-screen apps.
+    #[cfg(target_os = "macos")]
+    app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+    app.run(|app, event| {
+        if let RunEvent::Exit = event {
+            if let Ok(dir) = app.path().app_local_data_dir() {
+                let _ = fs::remove_file(dir.join("endpoint.json"));
             }
-        });
+        }
+    });
 }

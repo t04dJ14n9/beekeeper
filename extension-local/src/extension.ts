@@ -1,4 +1,4 @@
-// Runs on the PC, in every VS Code window, local or remote. All windows share one widget.
+// Runs on the user's own computer, in every VS Code window, local or remote. All windows share one widget.
 import { spawn } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import net from 'node:net';
@@ -11,7 +11,9 @@ import type { FromWidget, ToHost, ToWidget } from '../../messages';
 
 interface HostHalf { activate(context: vscode.ExtensionContext): void; deactivate(): void }
 
-const ENDPOINT = path.join(process.env.LOCALAPPDATA!, 'agent-notifier', 'endpoint.json');
+const MAC = process.platform === 'darwin';
+const APP_SUPPORT = path.join(os.homedir(), 'Library', 'Application Support'); // on a Mac
+const ENDPOINT = path.join(MAC ? APP_SUPPORT : process.env.LOCALAPPDATA!, 'agent-notifier', 'endpoint.json');
 const HOST = 't04dj14n9.beekeeper-host';
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -29,12 +31,12 @@ let stopped = false; // the user quit the widget, or this window is closing
 export function activate(context: vscode.ExtensionContext): void {
   // VS Code finds its running copy by the exact spelling of this folder, so restore the drive's capital letter.
   const folder = context.globalStorageUri.fsPath.split(/[\\/]User[\\/]/)[0].replace(/^[a-z]:/, (drive) => drive.toUpperCase());
-  const usual = path.join(process.env.APPDATA!, path.basename(folder));
+  const usual = path.join(MAC ? APP_SUPPORT : process.env.APPDATA!, path.basename(folder));
   userData = folder.toLowerCase() === usual.toLowerCase() ? [] : ['--user-data-dir', folder];
   raiseScript = context.asAbsolutePath('raise.ps1');
   version = context.extension.packageJSON.version;
   hostPackage = context.asAbsolutePath('bin/beekeeper-host.vsix');
-  widgetPath = context.asAbsolutePath('bin/agent-notifier-widget.exe');
+  widgetPath = context.asAbsolutePath(`bin/agent-notifier-widget${MAC ? '' : '.exe'}`);
   context.subscriptions.push(
     // Called by the host extension. False means the widget did not get the message.
     vscode.commands.registerCommand('beekeeper.send', async (message: ToWidget) => (await connected()) && write(message)),
@@ -54,6 +56,8 @@ export function activate(context: vscode.ExtensionContext): void {
   mkdir(base, { recursive: true, mode: 0o700 })
     .then(() => writeFile(path.join(base, 'widget.json'), JSON.stringify({ path: widgetPath, node: process.execPath })))
     .finally(connected);
+  // In an SSH window the host half runs only on the host, but the hooks on this computer need their scripts too.
+  if (vscode.env.remoteName) (require(context.asAbsolutePath('bin/install.js')) as { writeScripts(): void }).writeScripts();
   startHost(context).catch((error) => console.error('Beekeeper:', error));
 }
 
@@ -133,6 +137,10 @@ function raiseSlowly(): void {
   const target = workspaceFile ? ['--file-uri', workspaceFile.toString()] : ['--folder-uri', workspaceFolders?.[0].uri.toString() ?? ''];
   if (!target[1]) return; // an empty window cannot be found this way
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(ELECTRON|VSCODE)_/.test(name)));
+  if (MAC) {
+    spawn(path.join(vscode.env.appRoot, 'bin', 'code'), [...userData, ...target], { env, stdio: 'ignore' }).on('error', () => {});
+    return;
+  }
   const args = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', raiseScript, process.execPath, ...userData, ...target];
   spawn('powershell.exe', args, { env, stdio: 'ignore', windowsHide: true }).on('error', () => {});
 }
@@ -225,6 +233,6 @@ function write(message: ToWidget): boolean {
 }
 
 function sendConfig(): void {
-  const { foldAfterSeconds, edge, foldTo } = vscode.workspace.getConfiguration('beekeeper');
-  write({ type: 'config', foldAfterSeconds, edge, foldTo });
+  const { foldAfterSeconds, edge, foldTo, sound } = vscode.workspace.getConfiguration('beekeeper');
+  write({ type: 'config', foldAfterSeconds, edge, foldTo, sound });
 }
