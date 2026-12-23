@@ -24,7 +24,7 @@ function activate(context) {
     }
   });
   // A stable path for the hooks, since the extension's own folder changes with each version.
-  for (const name of ['core.js', 'hook.js']) fs.copyFileSync(context.asAbsolutePath(name), path.join(core.BASE, name));
+  for (const name of ['core.js', 'hook.js']) fs.copyFileSync(path.join(__dirname, name), path.join(core.BASE, name));
   writeLauncher();
 
   const timer = setInterval(update, 500);
@@ -35,6 +35,7 @@ function activate(context) {
     { dispose: () => clearInterval(timer) },
     vscode.commands.registerCommand('beekeeper.host.receive', receive),
     vscode.commands.registerCommand('beekeeper.installHooks', installHooks),
+    vscode.commands.registerCommand('beekeeper.host.version', () => context.extension.packageJSON.version),
     vscode.window.onDidChangeTextEditorSelection(inEditor),
     vscode.window.onDidChangeActiveTerminal(() => (terminalUsedAt = Date.now())),
     vscode.window.onDidOpenTerminal(() => (terminalUsedAt = Date.now())),

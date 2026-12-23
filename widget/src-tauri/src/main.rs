@@ -266,6 +266,7 @@ mod native {
     #[repr(C)]
     struct MouseInput {
         kind: u32,
+        padding: u32, // in C the variant holds a pointer, so it starts at 8. SendInput rejects any other size
         x: i32,
         y: i32,
         data: u32,
@@ -291,7 +292,7 @@ mod native {
     /// Windows lets only the process with the latest input pass on the foreground. A click on the page goes
     /// to WebView2's process, so send an empty mouse event from this one first.
     pub fn let_others_come_forward() {
-        let nothing = MouseInput { kind: 0, x: 0, y: 0, data: 0, flags: 0, time: 0, extra: 0 };
+        let nothing = MouseInput { kind: 0, padding: 0, x: 0, y: 0, data: 0, flags: 0, time: 0, extra: 0 };
         unsafe {
             SendInput(1, &nothing, size_of::<MouseInput>() as i32);
             AllowSetForegroundWindow(u32::MAX);

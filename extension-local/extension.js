@@ -8,10 +8,13 @@ const { createInterface } = require('node:readline');
 const vscode = require('vscode');
 
 const ENDPOINT = path.join(process.env.LOCALAPPDATA, 'agent-notifier', 'endpoint.json');
+const HOST = 't04dj14n9.beekeeper-host';
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 let version;
 let widgetPath;
+let hostPackage;
+let localHost; // the host half, in a local window
 let raiseScript;
 let userData; // --user-data-dir of this VS Code, if it is not the usual one
 let socket; // set while connected
@@ -26,6 +29,7 @@ function activate(context) {
   userData = folder.toLowerCase() === usual.toLowerCase() ? [] : ['--user-data-dir', folder];
   raiseScript = context.asAbsolutePath('raise.ps1');
   version = context.extension.packageJSON.version;
+  hostPackage = context.asAbsolutePath('bin/beekeeper-host.vsix');
   widgetPath = context.asAbsolutePath('bin/agent-notifier-widget.exe');
   context.subscriptions.push(
     // Called by the host extension. False means the widget did not get the message.
@@ -35,6 +39,7 @@ function activate(context) {
       return connected();
     }),
     vscode.commands.registerCommand('beekeeper.focusWindow', focusWindow),
+    vscode.commands.registerCommand('beekeeper.addHooks', addHooks),
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (event.affectsConfiguration('beekeeper')) sendConfig();
     }),
@@ -45,39 +50,67 @@ function activate(context) {
   mkdir(base, { recursive: true, mode: 0o700 })
     .then(() => writeFile(path.join(base, 'widget.json'), JSON.stringify({ path: widgetPath, node: process.execPath })))
     .finally(connected);
-  offerHostSetup(context.globalState);
+  startHost(context).catch((error) => console.error('Beekeeper:', error));
 }
 
-/** VS Code runs an extension on one side only, so agents on an SSH host need the host extension there. */
-async function offerHostSetup(state) {
-  if (vscode.env.remoteName !== 'ssh-remote' || (await hostRuns(20))) return;
+/** The half that runs next to the agents: inside this extension in a local window, on its own on a remote host. */
+async function startHost(context) {
+  if (!vscode.env.remoteName) {
+    if (vscode.extensions.getExtension(HOST)) { // a separate extension here too, up to 0.5.1
+      return vscode.commands.executeCommand('workbench.extensions.uninstallExtension', HOST);
+    }
+    localHost = require('./bin/extension.js');
+    return localHost.activate(context);
+  }
+  const running = await hostVersion(20);
+  if (!running) return offerSetup(context.globalState);
+  if (running !== version) await installHost(); // starts with the next window
+}
+
+async function offerSetup(state) {
+  if (vscode.env.remoteName !== 'ssh-remote') return;
   const host = vscode.workspace.workspaceFolders?.[0].uri.authority; // unknown in an empty window
   const declined = state.get('declinedHosts', []);
   if (declined.includes(host)) return;
   const answer = await vscode.window.showInformationMessage(
-    'Set up Beekeeper on this SSH host? It installs Beekeeper (host) there, then asks before adding its hooks.',
+    'Set up Beekeeper on this SSH host? It installs its host part there, then asks before adding its hooks.',
     'Set Up', ...(host ? ['Not on This Host'] : []),
   );
   if (answer === 'Not on This Host') state.update('declinedHosts', [...declined, host]);
-  if (answer !== 'Set Up') return;
+  if (answer === 'Set Up') await addHooks();
+}
+
+async function addHooks() {
   try {
-    await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'Installing Beekeeper on this SSH host' }, async () => {
-      await vscode.commands.executeCommand('workbench.extensions.installExtension', 't04dj14n9.beekeeper-host');
-      if (!(await hostRuns(30))) throw new Error('it did not start. Reload the window, then run "Beekeeper: Install Hooks on This Machine".');
-    });
+    if (!(await hostVersion(1))) {
+      await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'Installing Beekeeper on this host' }, async () => {
+        await installHost();
+        if (!(await hostVersion(30))) throw new Error('it did not start. Reload the window, then run "Beekeeper: Install Hooks on This Machine".');
+      });
+    }
     await vscode.commands.executeCommand('beekeeper.installHooks');
   } catch (error) {
     vscode.window.showErrorMessage(`Beekeeper could not finish the setup: ${error.message}`);
   }
 }
 
-/** Whether the host extension runs in this window, after giving it some seconds to start. */
-async function hostRuns(seconds) {
+/** VS Code puts it on the remote side of this window, where its `extensionKind` belongs. */
+async function installHost() {
+  const install = vscode.commands.executeCommand('workbench.extensions.installExtension', vscode.Uri.file(hostPackage));
+  // It can hang: the server reads the package through a client, and may pick a window that crashed.
+  const tooLong = sleep(60_000).then(() => { throw new Error('VS Code did not install it within a minute. Restart the server with "Remote-SSH: Kill VS Code Server on Host...", then try again.'); });
+  await Promise.race([install, tooLong]);
+}
+
+/** The version of the host half in this window, after giving it some seconds to start. */
+async function hostVersion(seconds) {
   for (const end = Date.now() + seconds * 1000; Date.now() < end;) {
-    if ((await vscode.commands.getCommands(true)).includes('beekeeper.installHooks')) return true;
+    const commands = await vscode.commands.getCommands(true);
+    if (commands.includes('beekeeper.host.version')) return vscode.commands.executeCommand('beekeeper.host.version');
+    if (commands.includes('beekeeper.installHooks')) return 'up to 0.5.1';
     await sleep(1000);
   }
-  return false;
+  return undefined;
 }
 
 /** Only the widget can see window handles. This window is in front now, so its handle is the front one. */
@@ -100,6 +133,7 @@ function raiseSlowly() {
 }
 
 function deactivate() {
+  localHost?.deactivate();
   stopped = true;
   socket?.destroy();
 }

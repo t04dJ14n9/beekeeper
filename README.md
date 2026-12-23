@@ -82,9 +82,9 @@ Pick one. Both show the same widget.
 
 Needed for agents on SSH hosts, and for opening a session's VS Code terminal or chat.
 
-1. Install [Beekeeper](https://marketplace.visualstudio.com/items?itemName=t04dj14n9.beekeeper) from the Marketplace. It brings [Beekeeper (host)](https://marketplace.visualstudio.com/items?itemName=t04dj14n9.beekeeper-host) with it.
+1. Install [Beekeeper](https://marketplace.visualstudio.com/items?itemName=t04dj14n9.beekeeper) from the Marketplace.
 2. Run **Beekeeper: Install Hooks on This Machine** from the Command Palette.
-3. When you open an SSH window, Beekeeper offers to set up that host. Click **Set Up**: it installs **Beekeeper (host)** there, then asks before adding its hooks.
+3. When you open an SSH window, Beekeeper offers to set up that host. Click **Set Up**: it installs its host part there, then asks before adding its hooks. For WSL or a container, run the same command as in step 2 in its window.
 
 Nothing else is needed: the hooks can use the Node.js that comes with VS Code.
 

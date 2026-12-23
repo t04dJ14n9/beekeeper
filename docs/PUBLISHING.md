@@ -2,7 +2,7 @@
 
 Checked against the [publishing guide](https://code.visualstudio.com/api/working-with-extensions/publishing-extension) on 2026-12-23.
 
-Release both extensions with the same version, `beekeeper-host` first, because `beekeeper` lists it as its `extensionPack`. Attach `agent-notifier-widget.exe`, renamed to `Beekeeper.exe`, to a GitHub release.
+Only `beekeeper` is published. Its package contains the host extension, so give both the same version. Attach `agent-notifier-widget.exe`, renamed to `Beekeeper.exe`, to a GitHub release.
 
 The compiler records the path of your home folder, and so your user name, in the widget. Remove it when building a release (PowerShell):
 
@@ -12,10 +12,10 @@ $env:RUSTFLAGS = "--remap-path-prefix=$HOME=~"; npm run build
 
 ## Upload by hand
 
-1. Run `npm run package` in `extension-local/` and in `extension-host/`.
-2. Open the [publisher page](https://marketplace.visualstudio.com/manage) and upload both `.vsix` files.
+1. Run `npm run package` in `extension-local/`. It packages the host extension too.
+2. Open the [publisher page](https://marketplace.visualstudio.com/manage) and upload the `.vsix` file.
 
-This needs no token. The local package is built for `win32-x64` only.
+This needs no token. The package is built for `win32-x64` only.
 
 ## Upload from the command line
 

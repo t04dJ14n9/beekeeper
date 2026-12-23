@@ -4,7 +4,7 @@ How Beekeeper works, what was learned about each agent, and what is still open.
 
 ## Parts
 
-Two extensions are needed because one extension runs on only one side of an SSH connection. The user installs only the local one. In an SSH window without the host extension, it offers to install that there and to add the hooks.
+One extension runs on only one side of an SSH connection, so there are two halves. Only the local extension is published. In a local window it runs the host half itself. For remote hosts it carries the host half as a package: it offers to install that in an SSH window, and replaces it there when the versions differ.
 
 ```mermaid
 graph LR
@@ -84,7 +84,7 @@ For a plain terminal, the widget compares the title of the foreground window wit
 
 ### Local and remote together
 
-`host` tells machines apart. In a local window VS Code runs the host extension on Windows, next to `standalone.js`. Both report the same items, and the widget ignores repeats.
+`host` tells machines apart. In a local window the host half runs on Windows, inside the local extension and next to `standalone.js`. Both report the same items, and the widget ignores repeats.
 
 ### Standalone
 

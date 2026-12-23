@@ -2,7 +2,7 @@
   "name": "beekeeper",
   "displayName": "Beekeeper: Notifier for Agent Swarms",
   "description": "See and answer all your Claude Code, Codex and Cursor CLI sessions in one small Windows widget.",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "publisher": "t04dj14n9",
   "license": "MIT",
   "icon": "icon.png",
@@ -12,11 +12,13 @@
   "engines": { "vscode": "^1.100.0" },
   "os": ["win32"],
   "extensionKind": ["ui"],
-  "extensionPack": ["t04dj14n9.beekeeper-host"],
   "main": "extension.js",
   "activationEvents": ["onStartupFinished", "onCommand:beekeeper.send"],
   "contributes": {
-    "commands": [{ "command": "beekeeper.start", "title": "Start Widget", "category": "Beekeeper" }],
+    "commands": [
+      { "command": "beekeeper.addHooks", "title": "Install Hooks on This Machine", "category": "Beekeeper" },
+      { "command": "beekeeper.start", "title": "Start Widget", "category": "Beekeeper" }
+    ],
     "configuration": {
       "title": "Beekeeper",
       "properties": {

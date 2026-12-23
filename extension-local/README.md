@@ -22,9 +22,9 @@ It follows your light or dark theme:
 
 ## Get started
 
-1. Install this extension on your Windows PC. It brings **Beekeeper (host)** with it.
+1. Install this extension on your Windows PC.
 2. Run **Beekeeper: Install Hooks on This Machine** from the Command Palette. It asks first, keeps your other hooks and saves a backup. In Codex, trust the hooks with `/hooks`.
-3. When you open an SSH window, Beekeeper offers to set up that host. Click **Set Up**: it installs **Beekeeper (host)** there, then asks before adding its hooks.
+3. When you open an SSH window, Beekeeper offers to set up that host. Click **Set Up**: it installs its host part there, then asks before adding its hooks.
 
 The widget runs on Windows (x64). Agents can run on Windows, or on Linux over Remote-SSH.
 

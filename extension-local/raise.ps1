@@ -2,7 +2,7 @@
 # Windows allows that only after recent input to this process, so send it an empty mouse event first.
 # Usage: raise.ps1 <Code.exe> <its arguments>
 Add-Type -Namespace Native -Name Input -MemberDefinition @'
-[StructLayout(LayoutKind.Sequential)] public struct Mouse { public uint Kind; public int X, Y; public uint Data, Flags, Time; public UIntPtr Extra; }
+[StructLayout(LayoutKind.Sequential)] public struct Mouse { public uint Kind, Padding; public int X, Y; public uint Data, Flags, Time; public UIntPtr Extra; }
 [DllImport("user32.dll")] public static extern uint SendInput(uint count, Mouse[] inputs, int size);
 [DllImport("user32.dll")] public static extern bool AllowSetForegroundWindow(int process);
 '@
