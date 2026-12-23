@@ -1,6 +1,6 @@
 # Agent Notifier
 
-One small Windows widget for all your Claude Code and Codex sessions, on your PC and over SSH. It tells you when one has finished or needs you, and lets you answer without switching windows.
+One small Windows widget for all your Claude Code, Codex and Cursor CLI sessions, on your PC and over SSH. It tells you when one has finished or needs you, and lets you answer without switching windows.
 
 ![A question from an agent appears as a card and is answered there](docs/images/answer.gif)
 
@@ -23,16 +23,16 @@ It follows your light or dark theme:
 ## How it works
 
 ```mermaid
-graph LR
+graph TB
   subgraph host[SSH host]
-    A[Claude Code or Codex] --> H[Hook]
+    A[Agent] --> H[Hook]
     H <--> R[Host extension]
   end
   subgraph pc[Windows PC]
     L[Local extension] <--> W[Widget]
     W <--> S[Local reporter]
     S <--> K[Hook]
-    B[Claude Code or Codex] --> K
+    B[Agent] --> K
   end
   R <-->|VS Code connection| L
 ```
@@ -63,12 +63,14 @@ Folding or ignoring a card never answers it. If the widget is not running, the a
 
 ## What works with what
 
-| | Claude Code | Codex |
-|---|---|---|
-| Finished cards, session list, open the session | Yes | Yes |
-| Allow or deny | Yes | Yes. Its own prompt appears once you look at the session, click Open or dismiss the card |
-| Multiple-choice questions | Yes | No, it has no hook for them |
-| Approvals reviewed automatically | Not applicable | No card |
+| | Claude Code | Codex | Cursor CLI |
+|---|---|---|---|
+| Finished cards, session list, open the session | Yes | Yes | Yes |
+| Allow or deny | Yes | Yes. Its own prompt appears once you look at the session, click Open or dismiss the card | No, its hooks do not say when approval is needed |
+| Multiple-choice questions | Yes | No, it has no hook for them | No |
+| Approvals reviewed automatically | Not applicable | No card | No card |
+
+Other agents, such as CodeBuddy, Copilot CLI and opencode, are not supported yet. [docs/AGENTS.md](docs/AGENTS.md) lists what each one allows.
 
 The widget runs on Windows only. Agents can run on Windows or on Linux over Remote-SSH. Known gaps are listed in the [design notes](docs/DESIGN.md#status).
 
@@ -80,7 +82,7 @@ You need Node.js on every machine that runs an agent.
 
 1. On the PC, install both: `code --install-extension <file>`.
 2. For each SSH host, open a Remote-SSH window and install the host package there too, with **Extensions: Install from VSIX**.
-3. On each machine, run **Agent Notifier: Install Hooks on This Machine**. It adds them for Claude, and for Codex if `~/.codex` exists. In Codex, review and trust them with `/hooks`; until then they do not run. If a tool such as chezmoi manages your Claude settings, add the hooks there instead:
+3. On each machine, run **Agent Notifier: Install Hooks on This Machine**. It adds them for Claude, and for Codex and Cursor if `~/.codex` or `~/.cursor` exists. In Codex, review and trust them with `/hooks`; until then they do not run. If a tool such as chezmoi manages your Claude settings, add the hooks there instead:
 
 ```json
 {

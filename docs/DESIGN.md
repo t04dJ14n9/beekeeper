@@ -153,9 +153,19 @@ Tested with Codex 0.180.0 on Linux, and with the Codex in the VS Code extension 
 - **Codex shows its own prompt only after the `PermissionRequest` hook ends.** So the hook holds the request only until the user answers in the widget, dismisses the card, clicks Open, or looks at the session. The panel can show any thread, so being in its VS Code window counts as looking. After looking, the card stays with only Open, until the transcript grows.
 - For the desktop app nothing is held, since we cannot tell when the user looks at it.
 - `PermissionRequest` also fires when `approvals_reviewer` is `auto_review`. The hook reads that from the transcript and does nothing.
-- Codex has no file of running sessions. The hook keeps `~/.agent-notifier/codex/<session id>.json` with the pid of the Codex process.
+- Codex has no file of running sessions. The hook keeps `~/.agent-notifier/agents/<session id>.json` with the pid of the Codex process.
 - The first line of the transcript says who started the thread. Threads from `codex exec`, other programs and subagents are ignored.
 - No hook fires for Codex's multiple-choice questions, so they raise no card.
+
+- For tests, turn your own trusted hooks off with `-c hooks.state={...enabled=false}`. Codex waits for every matching hook, so a real card would hold up the test.
+
+## Cursor CLI
+
+Tested with version 2026.12.15 on Linux, interactive mode only, with hooks in the project's `.cursor/hooks.json`. They ran only once the folder was a Git repository.
+
+- `afterAgentResponse` brings the text and `stop` ends the turn. They start 4 ms apart, so `stop` waits for the text.
+- `beforeShellExecution` runs for every command and holds it up, whether or not Cursor would ask. So there are no permission cards.
+- The Cursor editor runs the same hooks. The hook ignores it by looking for the CLI among its parent processes.
 
 ## Status
 
@@ -192,8 +202,7 @@ For tests over SSH, close VS Code windows normally. A killed window leaves its e
 
 ## Later: other agents and systems
 
-- **Codex:** `PermissionRequest` accepts allow or deny, and `Stop` has `last_assistant_message`. No hook for its multiple-choice questions was found. New hooks need the user's trust once. [Codex hooks](https://learn.chatgpt.com/docs/hooks)
-- **cursor-agent:** expect "finished" only. AgentBar reports that its hooks can refuse but not approve. Test on the installed version first.
+- **Other agents:** see [AGENTS.md](AGENTS.md).
 - **Mac:** menu bar icon. **Linux:** GNOME has no built-in tray, and window placement on Wayland is untested.
 
 ## Projects to learn from

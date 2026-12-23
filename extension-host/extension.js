@@ -12,6 +12,8 @@ const CLAUDE_EVENTS = { Stop: 10, UserPromptSubmit: 10, SessionEnd: 10, Permissi
 const CODEX_EVENTS = { ...CLAUDE_EVENTS, SessionStart: 10, SessionEnd: 3, Interrupt: 3 }; // 3 is the most Codex allows for these two
 const parents = new Map(); // process -> itself and its parents, which never change
 
+const CURSOR_EVENTS = ['sessionStart', 'beforeSubmitPrompt', 'afterAgentResponse', 'stop', 'sessionEnd'];
+
 let reporter;
 let editorUsedAt = 0;
 let terminalUsedAt = 0;
@@ -205,6 +207,8 @@ async function installHooks() {
   const files = [[path.join(process.env.CLAUDE_CONFIG_DIR ?? path.join(home, '.claude'), 'settings.json'), CLAUDE_EVENTS, '']];
   const codexHome = process.env.CODEX_HOME ?? path.join(home, '.codex');
   if (fs.existsSync(codexHome)) files.push([path.join(codexHome, 'hooks.json'), CODEX_EVENTS, ' codex']);
+  const cursorHome = path.join(home, '.cursor');
+  if (fs.existsSync(cursorHome)) files.push([path.join(cursorHome, 'hooks.json'), CURSOR_EVENTS, ' cursor']);
   const answer = await vscode.window.showInformationMessage(
     `Add Agent Notifier's hooks to ${files.map(([file]) => file).join(' and ')} on ${core.HOST}?`,
     { modal: true, detail: 'Your other hooks stay, and a backup is saved next to each file. If a tool such as chezmoi manages these files, add the hooks there instead.' },
@@ -212,15 +216,21 @@ async function installHooks() {
   );
   if (!answer) return;
   for (const file of files) addHooks(...file);
-  vscode.window.showInformationMessage(`Hooks added. Sessions you start from now on will use them.${files.length > 1 ? ' Codex asks you to review them first.' : ''}`);
+  vscode.window.showInformationMessage(`Hooks added. Sessions you start from now on will use them.${files.some(([, events]) => events === CODEX_EVENTS) ? ' Codex asks you to review them first.' : ''}`);
 }
 
 function addHooks(file, events, argument) {
   const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '{}';
   const settings = JSON.parse(text); // if this fails, VS Code shows the error and this file is not written
   settings.hooks ??= {};
+  if (events === CURSOR_EVENTS) settings.version ??= 1;
   const command = `node "${path.join(core.BASE, 'hook.js').replaceAll('\\', '/')}"${argument}`;
-  for (const [event, timeout] of Object.entries(events)) {
+  if (events === CURSOR_EVENTS) { // no groups, unlike the other two
+    for (const event of events) {
+      const hooks = (settings.hooks[event] ??= []);
+      if (!hooks.some((hook) => hook.command === command)) hooks.push({ command, timeout: 10 });
+    }
+  } else for (const [event, timeout] of Object.entries(events)) {
     const groups = (settings.hooks[event] ??= []);
     if (groups.some((group) => group.hooks?.some((hook) => hook.command === command))) continue;
     const hook = { type: 'command', command, timeout };

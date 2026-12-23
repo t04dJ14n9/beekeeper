@@ -2,6 +2,7 @@ const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 
 const TAB_HEIGHT = 36;
+const AGENTS = { codex: 'Codex · ', cursor: 'Cursor · ' }; // Claude goes without saying
 const config = { foldAfterSeconds: 10, edge: 'right', foldTo: 'both' };
 const cards = new Map(); // key -> { message, element }
 const seen = new Set(); // every VS Code window reports the same events
@@ -104,7 +105,7 @@ function card(key, message, content) {
     ...content);
 }
 
-const from = ({ agent, project, host }) => `${agent === 'codex' ? 'Codex · ' : ''}${project} · ${host}`;
+const from = ({ agent, project, host }) => `${AGENTS[agent] ?? ''}${project} · ${host}`;
 
 function openButton(key, keep) {
   const button = el('button', { textContent: 'Open' });

@@ -11,12 +11,12 @@ const BASE = path.join(os.homedir(), '.agent-notifier');
 const ITEMS = path.join(BASE, 'items'); // <id>.json from a hook, <id>.answer for it
 const PROMPTED = path.join(BASE, 'prompted'); // <session id>, touched when the user sends a prompt
 const LISTENERS = path.join(BASE, 'listeners'); // <pid> of each reporter with a connected widget
-const CODEX = path.join(BASE, 'codex'); // <session id>.json, kept by the hook
+const AGENTS = path.join(BASE, 'agents'); // <session id>.json, kept by the hook for agents without such files
 const SESSIONS = path.join(process.env.CLAUDE_CONFIG_DIR ?? path.join(os.homedir(), '.claude'), 'sessions');
 const DAY = 24 * 60 * 60 * 1000;
 
 function prepare() {
-  for (const dir of [BASE, ITEMS, PROMPTED, LISTENERS, CODEX]) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  for (const dir of [BASE, ITEMS, PROMPTED, LISTENERS, AGENTS]) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
 }
 
 function writeAtomically(file, value) {
@@ -50,18 +50,18 @@ function alive(pid) {
   }
 }
 
-/** Every process with its parent and name. */
+/** Every process with its parent and program path. */
 async function processes() {
   const windows = process.platform === 'win32';
-  const script = 'Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, Name | % { "$($_.ProcessId) $($_.ParentProcessId) $($_.Name)" }';
+  const script = 'Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, ExecutablePath | % { "$($_.ProcessId) $($_.ParentProcessId) $($_.ExecutablePath)" }';
   const { stdout } = await promisify(execFile)(
     windows ? 'powershell.exe' : 'ps',
-    windows ? ['-NoProfile', '-Command', script] : ['-eo', 'pid=,ppid=,comm='],
+    windows ? ['-NoProfile', '-Command', script] : ['-eo', 'pid=,ppid=,args='],
     { windowsHide: true, maxBuffer: 1 << 24 },
   );
   return new Map(stdout.trim().split(/\r?\n/).map((line) => {
-    const [pid, parent, ...name] = line.trim().split(/\s+/);
-    return [Number(pid), { parent: Number(parent), name: name.join(' ') }];
+    const [pid, parent, ...rest] = line.trim().split(/\s+/);
+    return [Number(pid), { parent: Number(parent), program: windows ? rest.join(' ') : (rest[0] ?? '') }];
   }));
 }
 
@@ -73,14 +73,14 @@ function climb(pid, table) {
 }
 
 function readSessions() {
-  return [...claudeSessions(), ...codexSessions()];
+  return [...claudeSessions(), ...otherSessions()];
 }
 
-function codexSessions() {
+function otherSessions() {
   const waiting = readItems().filter((item) => item.type === 'permission').map((item) => item.sessionId);
   const sessions = [];
-  for (const name of list(CODEX).filter((n) => n.endsWith('.json'))) {
-    const file = path.join(CODEX, name);
+  for (const name of list(AGENTS).filter((n) => n.endsWith('.json'))) {
+    const file = path.join(AGENTS, name);
     const session = readJson(file);
     if (!session) continue;
     if (alive(session.pid)) sessions.push(waiting.includes(session.sessionId) ? { ...session, status: 'waiting' } : session);
@@ -196,6 +196,6 @@ class Reporter {
 }
 
 module.exports = {
-  BASE, CODEX, HOST, ITEMS, LISTENERS, PROMPTED, Reporter,
+  AGENTS, BASE, HOST, ITEMS, LISTENERS, PROMPTED, Reporter,
   alive, climb, fileSize, letCodexAsk, list, prepare, processes, promptedAt, readItems, readJson, readSessions, removeFinished, removeItem, writeAtomically,
 };
