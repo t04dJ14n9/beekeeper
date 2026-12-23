@@ -1,8 +1,8 @@
 {
   "name": "beekeeper-host",
-  "displayName": "Beekeeper: Agent Notifier (host)",
+  "displayName": "Beekeeper (host)",
   "description": "Reports the Claude, Codex and Cursor CLI sessions on this machine to the Beekeeper widget and opens their terminals.",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "publisher": "t04dj14n9",
   "license": "MIT",
   "icon": "icon.png",

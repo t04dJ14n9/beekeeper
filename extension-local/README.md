@@ -1,4 +1,4 @@
-# Beekeeper: Agent Notifier
+# Beekeeper: Notifier for Agent Swarms
 
 An agent notifier to better swarm it: one small Windows widget for all your Claude Code, Codex and Cursor CLI sessions, on your PC and over SSH. It tells you when one has finished or needs you, and lets you answer without switching windows.
 
@@ -23,8 +23,8 @@ It follows your light or dark theme:
 ## Get started
 
 1. Install this extension on your Windows PC. It brings **Beekeeper (host)** with it.
-2. For each SSH host, open a Remote-SSH window and install **Beekeeper (host)** there too.
-3. On each machine, run **Beekeeper: Install Hooks on This Machine** from the Command Palette. It asks first, keeps your other hooks and saves a backup. In Codex, trust the hooks with `/hooks`.
+2. Run **Beekeeper: Install Hooks on This Machine** from the Command Palette. It asks first, keeps your other hooks and saves a backup. In Codex, trust the hooks with `/hooks`.
+3. When you open an SSH window, Beekeeper offers to set up that host. Click **Set Up**: it installs **Beekeeper (host)** there, then asks before adding its hooks.
 
 The widget runs on Windows (x64). Agents can run on Windows, or on Linux over Remote-SSH.
 

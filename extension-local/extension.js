@@ -45,6 +45,39 @@ function activate(context) {
   mkdir(base, { recursive: true, mode: 0o700 })
     .then(() => writeFile(path.join(base, 'widget.json'), JSON.stringify({ path: widgetPath, node: process.execPath })))
     .finally(connected);
+  offerHostSetup(context.globalState);
+}
+
+/** VS Code runs an extension on one side only, so agents on an SSH host need the host extension there. */
+async function offerHostSetup(state) {
+  if (vscode.env.remoteName !== 'ssh-remote' || (await hostRuns(20))) return;
+  const host = vscode.workspace.workspaceFolders?.[0].uri.authority; // unknown in an empty window
+  const declined = state.get('declinedHosts', []);
+  if (declined.includes(host)) return;
+  const answer = await vscode.window.showInformationMessage(
+    'Set up Beekeeper on this SSH host? It installs Beekeeper (host) there, then asks before adding its hooks.',
+    'Set Up', ...(host ? ['Not on This Host'] : []),
+  );
+  if (answer === 'Not on This Host') state.update('declinedHosts', [...declined, host]);
+  if (answer !== 'Set Up') return;
+  try {
+    await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'Installing Beekeeper on this SSH host' }, async () => {
+      await vscode.commands.executeCommand('workbench.extensions.installExtension', 't04dj14n9.beekeeper-host');
+      if (!(await hostRuns(30))) throw new Error('it did not start. Reload the window, then run "Beekeeper: Install Hooks on This Machine".');
+    });
+    await vscode.commands.executeCommand('beekeeper.installHooks');
+  } catch (error) {
+    vscode.window.showErrorMessage(`Beekeeper could not finish the setup: ${error.message}`);
+  }
+}
+
+/** Whether the host extension runs in this window, after giving it some seconds to start. */
+async function hostRuns(seconds) {
+  for (const end = Date.now() + seconds * 1000; Date.now() < end;) {
+    if ((await vscode.commands.getCommands(true)).includes('beekeeper.installHooks')) return true;
+    await sleep(1000);
+  }
+  return false;
 }
 
 /** Only the widget can see window handles. This window is in front now, so its handle is the front one. */

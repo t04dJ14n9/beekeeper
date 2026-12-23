@@ -4,7 +4,7 @@ How Beekeeper works, what was learned about each agent, and what is still open.
 
 ## Parts
 
-Two extensions are needed because one extension runs on only one side of an SSH connection.
+Two extensions are needed because one extension runs on only one side of an SSH connection. The user installs only the local one. In an SSH window without the host extension, it offers to install that there and to add the hooks.
 
 ```mermaid
 graph LR

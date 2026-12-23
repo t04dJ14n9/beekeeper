@@ -1,4 +1,4 @@
-# Beekeeper: Agent Notifier
+# Beekeeper: Notifier for Agent Swarms
 
 An agent notifier to better swarm it: one small Windows widget for all your Claude Code, Codex and Cursor CLI sessions, on your PC and over SSH. It tells you when one has finished or needs you, and lets you answer without switching windows.
 
@@ -83,8 +83,8 @@ Pick one. Both show the same widget.
 Needed for agents on SSH hosts, and for opening a session's VS Code terminal or chat.
 
 1. Install [Beekeeper](https://marketplace.visualstudio.com/items?itemName=t04dj14n9.beekeeper) from the Marketplace. It brings [Beekeeper (host)](https://marketplace.visualstudio.com/items?itemName=t04dj14n9.beekeeper-host) with it.
-2. For each SSH host, open a Remote-SSH window and install **Beekeeper (host)** there too.
-3. On each machine, run **Beekeeper: Install Hooks on This Machine** from the Command Palette.
+2. Run **Beekeeper: Install Hooks on This Machine** from the Command Palette.
+3. When you open an SSH window, Beekeeper offers to set up that host. Click **Set Up**: it installs **Beekeeper (host)** there, then asks before adding its hooks.
 
 Nothing else is needed: the hooks can use the Node.js that comes with VS Code.
 

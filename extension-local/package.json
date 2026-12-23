@@ -1,8 +1,8 @@
 {
   "name": "beekeeper",
-  "displayName": "Beekeeper: Agent Notifier",
+  "displayName": "Beekeeper: Notifier for Agent Swarms",
   "description": "See and answer all your Claude Code, Codex and Cursor CLI sessions in one small Windows widget.",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "publisher": "t04dj14n9",
   "license": "MIT",
   "icon": "icon.png",
