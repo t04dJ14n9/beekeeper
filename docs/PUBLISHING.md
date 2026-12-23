@@ -4,7 +4,6 @@ Checked against the [publishing guide](https://code.visualstudio.com/api/working
 
 ## Before the first release
 
-- **Choose a licence.** Add `LICENSE` at the root and in both extension folders, set `license` in both `package.json` files, and drop `--skip-license` from their `package` scripts.
 - **Choose a display name.** It must be unique, and "Agent Notifier" is taken by another extension.
 - **Give each extension a README.** The Marketplace shows it as the extension's page. Image links must be `https`, and SVG images are refused.
 - **Decide how users get both extensions.** An `extensionPack` that lists both should install each on its own side of a Remote-SSH connection. Test this with a pre-release: it cannot be tried with unpublished packages.

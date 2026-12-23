@@ -4,6 +4,7 @@
   "description": "Reports the Claude, Codex and Cursor CLI sessions on this machine to the Agent Notifier widget and opens their terminals.",
   "version": "0.3.0",
   "publisher": "t04dj14n9",
+  "license": "MIT",
   "icon": "icon.png",
   "categories": ["Other"],
   "keywords": ["claude code", "codex", "cursor", "agent", "notification", "tmux"],
@@ -16,6 +17,6 @@
     "commands": [{ "command": "agentNotifier.installHooks", "title": "Install Hooks on This Machine", "category": "Agent Notifier" }]
   },
   "scripts": {
-    "package": "npx --yes @vscode/vsce package --skip-license"
+    "package": "npx --yes @vscode/vsce package"
   }
 }

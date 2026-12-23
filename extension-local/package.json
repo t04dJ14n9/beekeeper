@@ -4,6 +4,7 @@
   "description": "Starts the Agent Notifier widget and passes messages between it and VS Code.",
   "version": "0.3.0",
   "publisher": "t04dj14n9",
+  "license": "MIT",
   "icon": "icon.png",
   "categories": ["Other"],
   "keywords": ["claude code", "codex", "cursor", "agent", "notification", "tmux"],
@@ -34,6 +35,6 @@
     }
   },
   "scripts": {
-    "package": "node scripts/copy-widget.mjs && npx --yes @vscode/vsce package --target win32-x64 --skip-license"
+    "package": "node scripts/copy-widget.mjs && npx --yes @vscode/vsce package --target win32-x64"
   }
 }

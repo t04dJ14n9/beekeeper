@@ -110,3 +110,7 @@ cd ../extension-host && npm run package
 To try the widget with made-up events, start `widget/src-tauri/target/release/agent-notifier-widget.exe` and run `npm run send` in `widget/` within 15 seconds. It exits 15 seconds after its last connection closes.
 
 See [docs/DESIGN.md](docs/DESIGN.md) for the design, and [docs/PUBLISHING.md](docs/PUBLISHING.md) for releases.
+
+## Licence
+
+[MIT](LICENSE)
