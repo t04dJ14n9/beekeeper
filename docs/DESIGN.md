@@ -147,11 +147,11 @@ Source: [Claude Code hooks](https://code.claude.com/docs/en/hooks).
 
 1. **tmux:** match `pane_pid` with the parents of Claude's process. Pane ids such as `%0` repeat when two tmux servers run. Then find a client in the same session group whose own parents include a VS Code `terminal.processId`, show that terminal, and select the window and pane. With no client attached, one window that has the project open attaches a new terminal.
 2. **Terminal in VS Code:** match the parents of Claude's process with `terminal.processId`. VS Code never answers for a restored terminal whose process is gone, so don't wait forever.
-3. **Claude chat tab:** `claude-vscode.editor.open` with the session ID, in the window whose extension host started that Claude. **Not tested.**
+3. **Claude chat:** `claude-vscode.editor.open` with the session ID, in the window whose extension host started that Claude. Its last argument is `{ programmatic: 'honor-preferred-location' }`: the plain command always opens a tab, and also changes `claudeCode.preferredLocation` to match.
 4. **Raising a VS Code window:** the widget does it, in about 10 ms. Each window's extension reports when it has focus, and the widget answers with the handle of the window in front. A window not focused yet is found by its folder in the title. The last resort, `raise.ps1`, runs `Code.exe --folder-uri <uri>` as `code <folder>` does. It takes 1 to 2 seconds, and Windows refuses it if the user clicks or types meanwhile.
 5. **Plain terminal on the PC:** the widget climbs from the agent's process to the first parent with a window, picks the Windows Terminal tab by name, and raises it. This took 20 to 120 ms. The PowerShell script it replaced took a second.
 6. **Windows focus rules:** only the process with the latest input may take or pass on the foreground, and a click on the page goes to WebView2's process. Sending an empty mouse event first solves this.
-7. **Codex panel:** `vscode.openWith` with `openai-codex://route/local/<session id>` and the editor `chatgpt.conversationEditor`. Undocumented. **Codex desktop app:** the widget opens `codex://threads/<session id>`. Not tested.
+7. **Codex panel:** the link `vscode://openai.chatgpt/local/<session id>` shows the thread in the side panel. VS Code asks once whether to allow it. A thread that already has an editor tab is shown there, with `vscode.openWith` and the editor `chatgpt.conversationEditor`. Both are undocumented. **Codex desktop app:** the widget opens `codex://threads/<session id>`. Not tested.
 
 ## Codex
 

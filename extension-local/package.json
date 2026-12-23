@@ -2,7 +2,7 @@
   "name": "swarm-it",
   "displayName": "Swarm It: Agent Notifier",
   "description": "See and answer all your Claude Code, Codex and Cursor CLI sessions in one small Windows widget.",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "publisher": "t04dj14n9",
   "license": "MIT",
   "icon": "icon.png",

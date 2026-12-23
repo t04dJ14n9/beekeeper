@@ -120,15 +120,25 @@ async function reveal(sessionId) {
   if (session.entrypoint === 'claude-vscode') {
     if (!chain.includes(process.pid)) return;
     await focusWindow();
-    await vscode.commands.executeCommand('claude-vscode.editor.open', sessionId);
+    // The last argument, undocumented, keeps to the user's side bar or tab setting. Without it, the command changes that setting.
+    const options = { programmatic: 'honor-preferred-location' };
+    await vscode.commands.executeCommand('claude-vscode.editor.open', sessionId, undefined, undefined, undefined, undefined, options);
     return;
   }
   if (session.app === 'vscode') {
     if (!chain.includes(process.pid)) return;
     await focusWindow();
-    // The address the Codex extension itself gives a thread's tab. Undocumented.
-    const uri = vscode.Uri.from({ scheme: 'openai-codex', authority: 'route', path: `/local/${sessionId}` });
-    await vscode.commands.executeCommand('vscode.openWith', uri, 'chatgpt.conversationEditor');
+    // Undocumented: the path the Codex extension gives a thread, both in its tabs and in links to its side panel.
+    const threadPath = `/local/${sessionId}`;
+    const inTab = vscode.window.tabGroups.all.flatMap(({ tabs }) => tabs)
+      .find(({ input }) => input instanceof vscode.TabInputCustom && input.uri.scheme === 'openai-codex' && input.uri.path === threadPath);
+    if (inTab) {
+      await vscode.commands.executeCommand('vscode.openWith', inTab.input.uri, 'chatgpt.conversationEditor', inTab.group.viewColumn);
+      return;
+    }
+    // VS Code hands a link to its active window, so wait until that is this one.
+    for (let i = 0; i < 40 && !vscode.window.state.focused; i++) await new Promise((resolve) => setTimeout(resolve, 50));
+    await vscode.env.openExternal(vscode.Uri.from({ scheme: vscode.env.uriScheme, authority: 'openai.chatgpt', path: threadPath }));
     return;
   }
   if (session.app === 'desktop') return; // the widget opens it
