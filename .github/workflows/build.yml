@@ -22,6 +22,9 @@ jobs:
       - run: npm test
       - run: npm run package
         working-directory: extension-local
+      - run: cargo test --release # after the package, whose files it needs
+        if: runner.os == 'Windows'
+        working-directory: widget/src-tauri
       - run: npm run smoke
         working-directory: widget
       - uses: actions/upload-artifact@v4

@@ -2,7 +2,7 @@
   "name": "beekeeper",
   "displayName": "Beekeeper: Notifier for Agent Swarms",
   "description": "See and answer all your Claude Code, Codex and Cursor CLI sessions in one small cross-platform widget, on Windows and macOS, local and over SSH.",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "publisher": "t04dj14n9",
   "license": "MIT",
   "icon": "icon.png",
@@ -32,11 +32,11 @@
         },
         "beekeeper.edge": {
           "type": "string", "enum": ["right", "left"], "default": "right", "scope": "application",
-          "description": "Windows: side of the screen for the cards and the folded tab. On a Mac they hang from the menu bar icon."
+          "description": "Windows: side of the screen for the folded tab, and for the cards when they fold only to it. On a Mac they hang from the menu bar icon."
         },
         "beekeeper.foldTo": {
-          "type": "string", "enum": ["both", "edge", "tray"], "default": "both", "scope": "application",
-          "description": "Windows: where folded cards go, a tab at the edge of the screen, the tray icon, or both. On a Mac they always go to the menu bar icon."
+          "type": "string", "enum": ["tray", "edge", "both"], "default": "tray", "scope": "application",
+          "description": "Windows: where folded cards go, the tray icon, a tab at the edge of the screen, or both. The cards open at the tray icon, unless they fold only to the edge. On a Mac they always go to the menu bar icon."
         }
       }
     }

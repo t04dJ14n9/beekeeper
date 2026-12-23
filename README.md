@@ -8,17 +8,17 @@ An agent notifier to better swarm it: one small cross-platform widget for all yo
 
 - **Answers from the card.** Allow or deny a command, or pick from a question's options. The card never takes your keyboard focus.
 - **Queues what you missed.** Requests come first, then finished sessions you have not looked at. Nothing pops up for a session already on your screen (on a Mac, only for sessions in VS Code so far).
-- **Lists every session.** Click the menu bar icon on a Mac. On Windows, click the tray icon or the tab at the edge of the screen. Or run **Beekeeper: Show Sessions** from the Command Palette.
+- **Lists every session.** Click the menu bar icon on a Mac. On Windows, click the tray icon. Or run **Beekeeper: Show Sessions** from the Command Palette.
 - **Goes there.** Click a session to bring up its VS Code terminal, tmux pane, chat, or tab in Windows Terminal or the Mac's Terminal. For other terminals on a Mac it brings up the app, not the exact window.
 - **Stays out of the way.** Cards fold after 10 seconds, or when you click Hide. On a Mac also when you click another window.
 - **Easy to read.** Results, plans and questions show as formatted Markdown. Commands show exactly as they will run.
 - **Makes a sound, if you like.** Turn on `beekeeper.sound` for two soft notes: rising when an agent waits for you, falling when one has finished.
 
-On a Mac the cards hang from the menu bar icon. It follows your light or dark theme:
+On a Mac the cards hang from the menu bar icon, and on Windows they open above the tray icon. It follows your light or dark theme:
 
 ![On a Mac, cards with a command and a formatted result under the menu bar icon, in light and dark](docs/images/themes.png)
 
-On Windows they fold to the edge of the screen:
+On Windows, setting `beekeeper.foldTo` to `edge` keeps them at the edge of the screen instead:
 
 ![Cards fold to the edge of the screen, and the list shows every session](docs/images/sessions.gif)
 
@@ -138,6 +138,7 @@ With Node.js and the tools for [Windows](docs/DESIGN.md#set-up-windows) or a [Ma
 npm install && npm --prefix widget install
 npm test
 cd extension-local && npm run package   # builds the widget too
+cd ../widget/src-tauri && cargo test    # the widget's own tests, on Windows
 ```
 
 To try the widget with made-up events, start `widget/src-tauri/target/release/agent-notifier-widget --on-demand` (`.exe` on Windows) and run `npm run send` in `widget/` within 15 seconds. It exits 15 seconds after its last connection closes.

@@ -21,7 +21,7 @@ use tauri::{
 #[cfg(target_os = "macos")]
 use tauri::{LogicalPosition, LogicalSize};
 #[cfg(not(target_os = "macos"))]
-use tauri::{PhysicalPosition, PhysicalSize};
+use tauri::{PhysicalPosition, PhysicalRect, PhysicalSize};
 
 const PANEL_WIDTH: f64 = 348.0;
 #[cfg(not(target_os = "macos"))]
@@ -43,7 +43,7 @@ struct Client {
 
 /// What the page last asked for, so it can be reapplied when the display scale changes.
 #[derive(Default)]
-struct View(Mutex<Option<(bool, f64, bool)>>);
+struct View(Mutex<Option<(bool, f64, bool, bool)>>);
 
 /// Starts listening. The page calls this once it can receive messages.
 #[tauri::command]
@@ -174,8 +174,6 @@ mod standalone {
         ("install.js", include_str!("../../../extension-host/out/install.js")),
         ("standalone.js", include_str!("../../../extension-host/out/standalone.js")),
     ];
-    const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
-    const NAME: &str = "Beekeeper";
 
     /// The extension and the hooks start the widget only for as long as it is needed.
     pub fn is_on() -> bool {
@@ -227,29 +225,8 @@ mod standalone {
         }
     }
 
-    fn reg(args: &[&str]) -> bool {
-        let mut command = Command::new("reg");
-        #[cfg(windows)]
-        std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
-        command.args(args).output().is_ok_and(|output| output.status.success())
-    }
-
-    fn starts_at_login() -> bool {
-        reg(&["query", RUN_KEY, "/v", NAME])
-    }
-
-    fn set_start_at_login(on: bool) {
-        let Ok(exe) = std::env::current_exe() else { return };
-        let command = format!("\"{}\" --login", exe.display());
-        if on {
-            reg(&["add", RUN_KEY, "/v", NAME, "/d", &command, "/f"]);
-        } else {
-            reg(&["delete", RUN_KEY, "/v", NAME, "/f"]);
-        }
-    }
-
     pub fn add_menu_items(app: &AppHandle, menu: &Menu<tauri::Wry>) -> tauri::Result<()> {
-        let login = CheckMenuItem::with_id(app, "login", "Start at login", true, starts_at_login(), None::<&str>)?;
+        let login = CheckMenuItem::with_id(app, "login", "Start at login", true, native::starts_at_login(), None::<&str>)?;
         menu.insert_items(&[&MenuItem::with_id(app, "hooks", "Add hooks…", true, None::<&str>)?, &login], 0)
     }
 
@@ -257,7 +234,9 @@ mod standalone {
         let id = id.to_string();
         thread::spawn(move || match id.as_str() {
             "hooks" => offer_hooks(true),
-            "login" => set_start_at_login(!starts_at_login()),
+            "login" => {
+                native::set_start_at_login(!native::starts_at_login());
+            }
             _ => {}
         });
     }
@@ -266,6 +245,10 @@ mod standalone {
 #[cfg(windows)]
 mod native {
     use std::{collections::HashMap, ffi::c_void};
+    use winreg::{enums::*, RegKey};
+
+    const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+    const RUN_NAME: &str = "Beekeeper";
 
     /// INPUT with its mouse variant.
     #[repr(C)]
@@ -440,26 +423,45 @@ mod native {
     }
 
     /// Windows hides a new tray icon behind the ^ button. Show it, unless the user has chosen already.
-    pub fn show_tray_icon() -> Option<()> {
-        use std::{os::windows::process::CommandExt, process::Command};
-        let reg = |args: &[&str]| {
-            let output = Command::new("reg").args(args).creation_flags(0x0800_0000).output().ok()?;
-            Some(String::from_utf8_lossy(&output.stdout).into_owned())
-        };
-        let exe = std::env::current_exe().ok()?;
-        let name = exe.file_name()?.to_str()?;
-        let found = reg(&["query", r"HKCU\Control Panel\NotifyIconSettings", "/s", "/f", name, "/d"])?;
-        let mut key = "";
-        for line in found.lines() {
-            if line.starts_with("HKEY") {
-                key = line.trim();
-            } else if line.to_lowercase().ends_with(&exe.to_str()?.to_lowercase()) {
-                if !reg(&["query", key])?.contains("IsPromoted") {
-                    reg(&["add", key, "/v", "IsPromoted", "/t", "REG_DWORD", "/d", "1"])?;
-                }
+    /// True if that moves it.
+    pub fn show_tray_icon() -> Option<bool> {
+        let mut moves = false;
+        let settings = RegKey::predef(HKEY_CURRENT_USER).open_subkey(r"Control Panel\NotifyIconSettings").ok()?;
+        for icon in icons_of(&settings, std::env::current_exe().ok()?.to_str()?) {
+            if icon.get_raw_value("IsPromoted").is_err() {
+                icon.set_value("IsPromoted", &1u32).ok()?;
+                moves = true;
             }
         }
-        Some(())
+        Some(moves)
+    }
+
+    /// The icons Windows lists for this program. Reads one short value of each: `reg query /s /f` also searches
+    /// their pictures, and a single one of 13 MB kept it busy for over 90 minutes.
+    pub(super) fn icons_of(settings: &RegKey, exe: &str) -> Vec<RegKey> {
+        let icons = settings.enum_keys().flatten();
+        icons
+            .filter_map(|name| settings.open_subkey_with_flags(name, KEY_QUERY_VALUE | KEY_SET_VALUE).ok())
+            .filter(|icon| {
+                let path = icon.get_value::<String, _>("ExecutablePath");
+                path.is_ok_and(|path| path.to_lowercase() == exe.to_lowercase())
+            })
+            .collect()
+    }
+
+    pub fn starts_at_login() -> bool {
+        let run = RegKey::predef(HKEY_CURRENT_USER).open_subkey(RUN_KEY);
+        run.is_ok_and(|run| run.get_raw_value(RUN_NAME).is_ok())
+    }
+
+    pub fn set_start_at_login(on: bool) -> Option<()> {
+        let (run, _) = RegKey::predef(HKEY_CURRENT_USER).create_subkey_with_flags(RUN_KEY, KEY_SET_VALUE).ok()?;
+        if on {
+            let exe = std::env::current_exe().ok()?;
+            run.set_value(RUN_NAME, &format!("\"{}\" --login", exe.display())).ok()
+        } else {
+            run.delete_value(RUN_NAME).ok()
+        }
     }
 
     pub fn foreground_title() -> String {
@@ -537,7 +539,13 @@ mod native {
         }
         succeeds(Command::new("open").arg(app)).then_some(())
     }
-    pub fn show_tray_icon() -> Option<()> {
+    pub fn show_tray_icon() -> Option<bool> {
+        None
+    }
+    pub fn starts_at_login() -> bool {
+        false
+    }
+    pub fn set_start_at_login(_: bool) -> Option<()> {
         None
     }
     pub fn tell(_: &str) {}
@@ -580,12 +588,13 @@ fn send(message: Value, clients: State<Clients>) -> bool {
     !clients.is_empty()
 }
 
-/// Shows the cards or the edge tab. `height` is in CSS pixels.
+/// Shows the cards or the edge tab, and returns how far from the left. `height` is in CSS pixels.
 #[tauri::command]
-fn show(window: WebviewWindow, view: State<View>, tab: bool, height: f64, left: bool) -> tauri::Result<()> {
-    *view.0.lock().unwrap() = Some((tab, height, left));
-    place(&window, tab, height, left)?;
-    window.show()
+fn show(window: WebviewWindow, view: State<View>, tab: bool, height: f64, left: bool, by_icon: bool) -> tauri::Result<i32> {
+    *view.0.lock().unwrap() = Some((tab, height, left, by_icon));
+    let x = place(&window, tab, height, left, by_icon)?;
+    window.show()?;
+    Ok(x)
 }
 
 #[tauri::command]
@@ -628,7 +637,7 @@ fn icon_area(app: &AppHandle) -> Option<(LogicalPosition<f64>, LogicalSize<f64>)
 
 /// Hangs the window from the menu bar icon, on the screen in use. A Mac has no edge tab.
 #[cfg(target_os = "macos")]
-fn place(window: &WebviewWindow, _tab: bool, height: f64, _left: bool) -> tauri::Result<()> {
+fn place(window: &WebviewWindow, _tab: bool, height: f64, _left: bool, _by_icon: bool) -> tauri::Result<i32> {
     const GAP: f64 = 6.0;
     // The right end of the icon: the left one moves with the number beside it.
     let icon = icon_area(window.app_handle()).map(|(position, size)| (position.x + size.width, position.y + size.height / 2.0));
@@ -636,7 +645,7 @@ fn place(window: &WebviewWindow, _tab: bool, height: f64, _left: bool) -> tauri:
     let under_icon = icon.and_then(|(right, y)| Some((window.monitor_from_point(right, y).ok()??, right)));
     // The menu bar hides icons it has no room for.
     let Some((monitor, right)) = under_icon.or(window.primary_monitor()?.map(|m| (m, f64::MAX))) else {
-        return Ok(());
+        return Ok(0);
     };
     let scale = monitor.scale_factor();
     let area = monitor.work_area();
@@ -650,26 +659,55 @@ fn place(window: &WebviewWindow, _tab: bool, height: f64, _left: bool) -> tauri:
         LogicalPosition::new(x, top + GAP)
     };
     window.set_size(LogicalSize::new(PANEL_WIDTH, height.ceil().min(limit)))?;
-    window.set_position(position) // last, since resizing a hidden window moves its top
+    window.set_position(position)?; // last, since resizing a hidden window moves its top
+    Ok(position.x as i32)
 }
 
-/// Puts the window against the edge of the primary monitor, centred vertically.
+/// Puts the window at the tray icon, or against the edge of the primary monitor, centred vertically.
 #[cfg(not(target_os = "macos"))]
-fn place(window: &WebviewWindow, tab: bool, height: f64, left: bool) -> tauri::Result<()> {
+fn place(window: &WebviewWindow, tab: bool, height: f64, left: bool, by_icon: bool) -> tauri::Result<i32> {
+    /// Space between the panel and the tray icon.
+    const GAP: f64 = 4.0;
     let Some(monitor) = window.primary_monitor()? else {
-        return Ok(());
+        return Ok(0);
     };
     let (area, scale) = (monitor.work_area(), monitor.scale_factor());
     let width = ((if tab { TAB_WIDTH } else { PANEL_WIDTH }) * scale).round() as u32;
     let height = ((height * scale).ceil() as u32).min(area.size.height * 4 / 5);
-    let margin = if tab { 0 } else { (MARGIN * scale) as u32 };
-    let x = if left { margin } else { area.size.width - width - margin };
-    let y = (area.size.height - height) / 2;
-    window.set_position(PhysicalPosition::new(
-        area.position.x + x as i32,
-        area.position.y + y as i32,
-    ))?;
-    window.set_size(PhysicalSize::new(width, height))
+    let position = if let Some(icon) = if by_icon { icon_area(window.app_handle())? } else { None } {
+        at_icon(icon, *area, PhysicalSize::new(width, height), (GAP * scale) as i32)
+    } else {
+        let margin = if tab { 0 } else { (MARGIN * scale) as u32 };
+        let x = if left { margin } else { area.size.width - width - margin };
+        let y = (area.size.height - height) / 2;
+        PhysicalPosition::new(area.position.x + x as i32, area.position.y + y as i32)
+    };
+    window.set_position(position)?;
+    window.set_size(PhysicalSize::new(width, height))?;
+    Ok(position.x)
+}
+
+/// Where the tray icon is. Windows gives a wider place in the tray for an icon that is hidden or off.
+#[cfg(not(target_os = "macos"))]
+fn icon_area(app: &AppHandle) -> tauri::Result<Option<PhysicalRect<i32, u32>>> {
+    let Some(tray) = app.tray_by_id("tray") else {
+        return Ok(None);
+    };
+    Ok(tray.rect()?.map(|icon| PhysicalRect { position: icon.position.to_physical(1.0), size: icon.size.to_physical(1.0) }))
+}
+
+/// Above the icon and centred on it, or below it if the taskbar is at the top. Never outside `area`.
+#[cfg(not(target_os = "macos"))]
+fn at_icon(icon: PhysicalRect<i32, u32>, area: PhysicalRect<i32, u32>, panel: PhysicalSize<u32>, gap: i32) -> PhysicalPosition<i32> {
+    let (width, height) = (panel.width as i32, panel.height as i32);
+    let x = icon.position.x + (icon.size.width as i32 - width) / 2;
+    let above = icon.position.y - gap - height;
+    let y = if above >= area.position.y { above } else { icon.position.y + icon.size.height as i32 + gap };
+    let last = |start: i32, length: u32, panel: i32| start + length as i32 - panel - gap;
+    PhysicalPosition::new(
+        x.clamp(area.position.x + gap, last(area.position.x, area.size.width, width)),
+        y.clamp(area.position.y + gap, last(area.position.y, area.size.height, height)),
+    )
 }
 
 /// Where the pointer is on the page, if it is on it, whether it is on the menu bar icon, and the seconds since the last
@@ -770,9 +808,13 @@ fn main() {
             } else {
                 thread::spawn(move || exit_when_alone(handle));
             }
-            thread::spawn(|| {
+            let handle = app.handle().clone();
+            thread::spawn(move || {
                 thread::sleep(Duration::from_secs(3)); // Windows lists the icon a moment after it appears
-                native::show_tray_icon();
+                if native::show_tray_icon() == Some(true) {
+                    thread::sleep(Duration::from_secs(1)); // and moves it a moment after this
+                    let _ = handle.emit("icon-moved", ());
+                }
             });
 
             let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
@@ -810,10 +852,10 @@ fn main() {
         .on_window_event(|window, event| {
             if let WindowEvent::ScaleFactorChanged { .. } = event {
                 let view = *window.state::<View>().0.lock().unwrap();
-                if let (Some((tab, height, left)), Some(window)) =
+                if let (Some((tab, height, left, by_icon)), Some(window)) =
                     (view, window.get_webview_window(window.label()))
                 {
-                    let _ = place(&window, tab, height, left);
+                    let _ = place(&window, tab, height, left, by_icon);
                 }
             }
         })
@@ -830,4 +872,77 @@ fn main() {
             }
         }
     });
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+    use winreg::{enums::*, RegKey, RegValue};
+
+    /// A key for one test, kept in memory only and deleted afterwards.
+    struct TestKey(String, RegKey);
+
+    impl TestKey {
+        fn new(name: &str) -> Self {
+            let path = format!(r"Software\beekeeper-test-{name}-{}", std::process::id());
+            let key = create(&RegKey::predef(HKEY_CURRENT_USER), &path);
+            Self(path, key)
+        }
+    }
+
+    impl Drop for TestKey {
+        fn drop(&mut self) {
+            let _ = RegKey::predef(HKEY_CURRENT_USER).delete_subkey_all(&self.0);
+        }
+    }
+
+    fn create(parent: &RegKey, name: &str) -> RegKey {
+        parent.create_subkey_with_options_flags(name, REG_OPTION_VOLATILE, KEY_ALL_ACCESS).unwrap().0
+    }
+
+    #[test]
+    fn finds_its_icon_among_very_large_pictures() {
+        const EXE: &str = r"C:\Beekeeper\bin\agent-notifier-widget.exe";
+        let settings = TestKey::new("icons");
+        let picture = RegValue { bytes: vec![0x5a; 16 * 1024 * 1024].into(), vtype: REG_BINARY };
+        for (name, path) in [
+            ("1", Some(r"C:\Other\other.exe")),
+            ("2", Some(r"c:\beekeeper\BIN\agent-notifier-widget.exe")),
+            ("3", Some(r"C:\Older\bin\agent-notifier-widget.exe")),
+            ("4", None),
+        ] {
+            let icon = create(&settings.1, name);
+            icon.set_raw_value("IconSnapshot", &picture).unwrap();
+            if let Some(path) = path {
+                icon.set_value("ExecutablePath", &path).unwrap();
+            }
+        }
+
+        let start = Instant::now();
+        let found = native::icons_of(&settings.1, EXE);
+        let took = start.elapsed();
+
+        let paths: Vec<String> = found.iter().map(|icon| icon.get_value("ExecutablePath").unwrap()).collect();
+        assert_eq!(paths, [r"c:\beekeeper\BIN\agent-notifier-widget.exe"]);
+        assert!(took < Duration::from_secs(1), "took {took:?}");
+        found[0].set_value("IsPromoted", &1u32).unwrap(); // the widget writes to what it finds
+    }
+
+    fn rect(x: i32, y: i32, width: u32, height: u32) -> PhysicalRect<i32, u32> {
+        PhysicalRect { position: PhysicalPosition::new(x, y), size: PhysicalSize::new(width, height) }
+    }
+
+    #[test]
+    fn cards_sit_at_the_tray_icon() {
+        let screen = rect(0, 0, 3440, 1440);
+        let place = |icon| {
+            let PhysicalPosition { x, y } = at_icon(icon, screen, PhysicalSize::new(522, 300), 6);
+            (x, y)
+        };
+        assert_eq!(place(rect(3011, 1356, 36, 84)), (2768, 1050)); // centred on the icon, just above it
+        assert_eq!(place(rect(3400, 1356, 36, 84)), (2912, 1050)); // pushed in from the right edge
+        assert_eq!(place(rect(3011, 0, 36, 84)), (2768, 90)); // the taskbar is at the top
+        assert_eq!(place(rect(3011, 1438, 36, 84)), (2768, 1132)); // the taskbar has slid out of sight
+    }
 }

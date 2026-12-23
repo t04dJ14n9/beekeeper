@@ -35,7 +35,7 @@ graph LR
 
 ```jsonc
 // to the widget
-{"type":"config","foldAfterSeconds":10,"edge":"right","foldTo":"both","sound":false}   // edge | tray | both
+{"type":"config","foldAfterSeconds":10,"edge":"right","foldTo":"tray","sound":false}   // edge | tray | both
 {"type":"finished","id":"…","host":"…","sessionId":"…","project":"…","title":"…","text":"…"}
 {"type":"question","id":"…","host":"…","sessionId":"…","project":"…","questions":[/* Claude's questions array */]}
 {"type":"permission","id":"…","host":"…","sessionId":"…","project":"…","tool":"Bash","detail":"touch a.txt"}
@@ -93,6 +93,13 @@ For a plain terminal, the widget compares the title of the foreground window wit
 ### Standalone
 
 `Beekeeper.exe` is the same program as the widget in the extension. Without `--on-demand` it runs on its own: it stays in the tray, writes the scripts built into it to `~/.agent-notifier`, and offers to add the hooks. The extension and the hooks pass `--on-demand`, and that copy exits 15 seconds after nothing needs it. Only one widget runs at a time. **`extension-host/install.js`** adds the hooks for both.
+
+### Windows tray icon
+
+- The cards open at the icon. With `foldTo` set to `edge` they open at the edge of the screen, next to the tab.
+- Windows gives the icon's place as if the taskbar were showing, even while it is hidden automatically. For an icon that is switched off or behind the ^ button it gives a wider place in the tray, not an error.
+- Windows puts a new icon behind the ^ button. The widget sets `IsPromoted` on its own entry in `HKCU\Control Panel\NotifyIconSettings`, unless the user has chosen already.
+- Read `ExecutablePath` of each entry there. Don't search with `reg query /s /f`: it also searches the pictures, and one of 13 MB kept it busy for over 90 minutes.
 
 ### Node.js
 

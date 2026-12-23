@@ -8,7 +8,7 @@ const { listen } = window.__TAURI__.event;
 const MAC = navigator.userAgent.includes('Macintosh'); // there everything folds into the menu bar icon
 const TAB_HEIGHT = 36;
 const AGENTS = { codex: 'Codex · ', cursor: 'Cursor · ' }; // Claude goes without saying
-const config = { foldAfterSeconds: 10, edge: 'right', foldTo: 'both', sound: false };
+const config = { foldAfterSeconds: 10, edge: 'right', foldTo: 'tray', sound: false };
 Object.assign(config, JSON.parse(localStorage.config ?? '{}')); // as last set, for when no VS Code is open to tell
 let configured = false;
 let rangAt = -Infinity;
@@ -28,6 +28,7 @@ let folded = false;
 let timer;
 let movedAt = 0;
 let layout;
+let place; // of the window, from the left
 let wanted; // the session the user is opening, and who does not have it
 let hidden = true; // the whole window
 let pointed = []; // on a Mac, the elements under the pointer
@@ -308,7 +309,11 @@ function update() {
   const hide = folded ? count === 0 || MAC || config.foldTo === 'tray' : count === 0 && !expanded && notice.hidden;
   const height = folded ? TAB_HEIGHT : content.offsetHeight + 2; // and the panel's border
   hidden = hide;
-  const placed = hide ? invoke('hide') : invoke('show', { tab: folded, height, left: config.edge === 'left' });
+  const byIcon = !folded && config.foldTo !== 'edge';
+  const placed = hide ? invoke('hide') : invoke('show', { tab: folded, height, left: config.edge === 'left', byIcon }).then((x) => {
+    if (x !== place) movedAt = performance.now();
+    place = x;
+  });
   const now = JSON.stringify([hide, height, queue.map(({ message }) => keyOf(message))]);
   if (now !== layout) movedAt = performance.now();
   layout = now;
@@ -375,6 +380,7 @@ panel.addEventListener('click', (event) => {
 }, true);
 
 await listen('message', ({ payload }) => receive(payload));
+await listen('icon-moved', update);
 await listen('open', () => (MAC && expanded ? fold() : showEverything())); // a second click closes it, as with a menu
 update();
 await invoke('ready');
