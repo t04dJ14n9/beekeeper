@@ -216,7 +216,7 @@ Tested on 2026-12-23 with macOS 27.3 on Apple silicon, three displays and VS Cod
 How it differs from Windows:
 
 - The menu bar icon is the widget's only home. Cards hang from it, on the screen in use, and fold back into it, so `edge` and `foldTo` have no effect.
-- The icon is a template image, which macOS recolours to suit the menu bar, and the count is its title. While an agent waits, the bees are cut out of a solid tile. The Windows tray shows the same bees in colour, with the count on them.
+- The icon is a template image, which macOS recolours to suit the menu bar, and the count is its title. While an agent waits, the bees are cut out of a solid tile. The Windows tray and the Marketplace show the same bees, white on a dark tile, and the tray has the count on them.
 - The widget is an accessory app: no Dock icon. This must be set before the app launches. Set in Tauri's `setup`, it came after the window was made, and cards did not show over full-screen apps.
 - Starting it, showing a card and clicking a card all leave the focus where it is. For the click that takes `_setPreventsActivation:`, an undocumented call, since only an `NSPanel` can do it officially and Tauri makes none. Should it go away, a click takes the focus.
 - `acceptFirstMouse` is set, or the first click on a card would only select the window.

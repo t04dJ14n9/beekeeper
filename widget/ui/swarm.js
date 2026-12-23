@@ -9,25 +9,20 @@ function canvas(size) {
 
 const pixels = (context, size) => ({ rgba: [...context.getImageData(0, 0, size, size).data], size });
 
-function drawBees(context, body, wings, stripes) {
+function drawBees(context, colour) {
   for (const [x, y, size] of BEES) {
     context.save();
     context.translate(x, y);
     context.scale(size, size);
-    if (!stripes) { // one colour: keep the bees apart, and cut the stripes out
-      context.globalCompositeOperation = 'destination-out';
-      context.lineWidth = 1.9 / size;
-      context.lineJoin = 'round';
-      for (const path of [BODY, WINGS]) context.stroke(path);
-      context.globalCompositeOperation = 'source-over';
-    }
-    context.fillStyle = wings;
-    context.fill(WINGS);
-    context.fillStyle = body;
-    context.fill(BODY);
+    context.globalCompositeOperation = 'destination-out'; // keep the bees apart
+    context.lineWidth = 1.9 / size;
+    context.lineJoin = 'round';
+    for (const path of [BODY, WINGS]) context.stroke(path);
+    context.globalCompositeOperation = 'source-over';
+    context.fillStyle = colour;
+    for (const path of [BODY, WINGS]) context.fill(path);
     context.clip(BODY);
-    if (stripes) context.fillStyle = stripes;
-    else context.globalCompositeOperation = 'destination-out';
+    context.globalCompositeOperation = 'destination-out'; // and cut the stripes out
     for (const [top, height] of size > 0.6 ? [[0, 1.5], [3, 1.4]] : [[0.2, 1.9]]) context.fillRect(-6, top, 12, height);
     context.restore();
   }
@@ -38,7 +33,7 @@ export function menuBarIcon(waiting) {
   const size = 44; // shown 22 points high, at two pixels a point
   const context = canvas(size);
   context.setTransform(2.24, 0, 0, 2.24, 1.8, 2.3);
-  drawBees(context, '#000', '#000');
+  drawBees(context, '#000');
   if (waiting) {
     const tile = canvas(size);
     tile.setTransform(2, 0, 0, 2, 0, 0);
@@ -55,18 +50,15 @@ export function menuBarIcon(waiting) {
 export function trayIcon(count, waiting) {
   const size = 32;
   const context = canvas(size);
-  const honey = context.createLinearGradient(0, 0, 0, size);
-  honey.addColorStop(0, '#ffd24a');
-  honey.addColorStop(1, '#f7a600');
-  context.fillStyle = honey;
+  context.fillStyle = '#2c2c2e';
   context.roundRect(0, 0, size, size, 7);
   context.fill();
-  context.save();
-  context.setTransform(1.62, 0, 0, 1.62, 1.4, 1.2);
-  drawBees(context, '#1b1510', '#fff', '#ffc22e');
-  context.restore();
+  const bees = canvas(size);
+  bees.setTransform(1.56, 0, 0, 1.56, 2, 2.3);
+  drawBees(bees, '#fff');
+  context.drawImage(bees.canvas, 0, 0);
   if (count) {
-    context.fillStyle = waiting ? '#d9480f' : '#404040';
+    context.fillStyle = waiting ? '#d9480f' : '#6b6b70';
     context.beginPath();
     context.arc(21, 21, 11, 0, 2 * Math.PI);
     context.fill();
