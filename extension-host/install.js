@@ -1,0 +1,99 @@
+// Puts the hooks in place, for the host extension and for the standalone widget.
+// Usage by the widget: node install.js check|add <path of the widget>
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const core = require('./core.js');
+
+const CLAUDE_EVENTS = { Stop: 10, UserPromptSubmit: 10, SessionEnd: 10, PermissionRequest: 86400 }; // seconds
+const CODEX_EVENTS = { ...CLAUDE_EVENTS, SessionStart: 10, SessionEnd: 3, Interrupt: 3 }; // 3 is the most Codex allows for these two
+const CURSOR_EVENTS = ['sessionStart', 'beforeSubmitPrompt', 'afterAgentResponse', 'stop', 'sessionEnd'];
+
+const windows = process.platform === 'win32';
+
+/** What the hooks run. Its path never changes, while VS Code's own Node.js moves with every update. */
+function writeLauncher() {
+  const node = process.execPath;
+  if (windows) {
+    // An installed Node.js comes first here, since a waiting hook would keep Code.exe in use during an update.
+    fs.writeFileSync(path.join(core.BASE, 'hook.cmd'), [
+      '@echo off',
+      'for %%N in (node.exe) do if not "%%~$PATH:N"=="" (',
+      '  node "%~dp0hook.js" %*',
+      '  exit /b',
+      ')',
+      'set ELECTRON_RUN_AS_NODE=1',
+      `"${node.replaceAll('%', '%%')}" "%~dp0hook.js" %*`,
+      '',
+    ].join('\r\n'));
+    return;
+  }
+  const launcher = path.join(core.BASE, 'hook');
+  fs.writeFileSync(`${launcher}.${process.pid}`, `#!/bin/sh
+node='${node.replaceAll("'", "'\\''")}'
+[ -x "$node" ] || node=$(command -v node) || exit 0
+ELECTRON_RUN_AS_NODE=1 exec "$node" "\${0%/*}/hook.js" "$@"
+`, { mode: 0o700 });
+  fs.renameSync(`${launcher}.${process.pid}`, launcher); // a hook may be starting right now
+}
+
+/** Forward slashes work in Git Bash, cmd and PowerShell alike. PowerShell cannot run a quoted path. */
+function hookCommand(argument) {
+  const command = path.join(core.BASE, windows ? 'hook.cmd' : 'hook').replaceAll('\\', '/');
+  return (windows && !command.includes(' ') ? command : `"${command}"`) + argument;
+}
+
+/** The settings files of the agents on this machine, with the events and the argument for each. */
+function hookFiles() {
+  const home = os.homedir();
+  const files = [[path.join(process.env.CLAUDE_CONFIG_DIR ?? path.join(home, '.claude'), 'settings.json'), CLAUDE_EVENTS, '']];
+  const codexHome = process.env.CODEX_HOME ?? path.join(home, '.codex');
+  if (fs.existsSync(codexHome)) files.push([path.join(codexHome, 'hooks.json'), CODEX_EVENTS, ' codex']);
+  const cursorHome = path.join(home, '.cursor');
+  if (fs.existsSync(cursorHome)) files.push([path.join(cursorHome, 'hooks.json'), CURSOR_EVENTS, ' cursor']);
+  return files;
+}
+
+function addHooks(file, events, argument) {
+  const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '{}';
+  const settings = JSON.parse(text); // if this fails, the caller shows the error and this file is not written
+  settings.hooks ??= {};
+  if (events === CURSOR_EVENTS) settings.version ??= 1;
+  const command = hookCommand(argument);
+  const isOurs = (hook) => /[\\/]\.agent-notifier[\\/]hook\b/.test(hook.command); // also as added by earlier versions
+  if (events === CURSOR_EVENTS) { // no groups, unlike the other two
+    for (const event of events) {
+      const hooks = (settings.hooks[event] ??= []);
+      if (!hooks.some(isOurs)) hooks.push({ command, timeout: 10 });
+    }
+  } else for (const [event, timeout] of Object.entries(events)) {
+    const groups = (settings.hooks[event] ??= []);
+    if (groups.some((group) => group.hooks?.some(isOurs))) continue;
+    const hook = { type: 'command', command, timeout };
+    // Codex shows this instead of its own prompt while the hook waits.
+    if (argument && event === 'PermissionRequest') hook.statusMessage = 'Waiting for Beekeeper. Dismiss its card to answer here';
+    groups.push({ hooks: [hook] });
+  }
+  if (text !== '{}') fs.writeFileSync(`${file}.beekeeper-backup`, text, { mode: 0o600 });
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(settings, null, 2) + '\n', { mode: 0o600 });
+}
+
+/** What to tell the user afterwards. */
+function addAllHooks() {
+  const files = hookFiles();
+  for (const file of files) addHooks(...file);
+  return `Hooks added. Sessions you start from now on will use them.${files.some(([, events]) => events === CODEX_EVENTS) ? ' Codex asks you to review them first.' : ''}`;
+}
+
+if (require.main === module) {
+  const [, , action, widget] = process.argv;
+  core.prepare();
+  writeLauncher();
+  core.writeAtomically(path.join(core.BASE, 'widget.json'), { path: widget, node: process.execPath });
+  if (action === 'add') console.log(addAllHooks());
+  // Prints the files that have no hook of ours yet.
+  else for (const [file] of hookFiles()) if (!/\.agent-notifier[\\/]+hook\b/.test(fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '')) console.log(file);
+}
+
+module.exports = { addAllHooks, hookFiles, writeLauncher };

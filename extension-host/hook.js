@@ -53,7 +53,7 @@ async function main() {
     if (answer) {
       const decision = answer.type === 'answer'
         ? { behavior: 'allow', updatedInput: { ...toolInput, answers: answer.answers } }
-        : answer.allow ? { behavior: 'allow' } : { behavior: 'deny', message: 'The user denied this in Swarm It.' };
+        : answer.allow ? { behavior: 'allow' } : { behavior: 'deny', message: 'The user denied this in Beekeeper.' };
       console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision } }));
       return;
     }
@@ -99,7 +99,7 @@ async function codex(input) {
   while (someoneListens() || Date.now() - started < 10_000) {
     const answer = core.readJson(path.join(core.ITEMS, `${item.id}.answer`));
     if (answer?.type === 'decision') {
-      const decision = answer.allow ? { behavior: 'allow' } : { behavior: 'deny', message: 'The user denied this in Swarm It.' };
+      const decision = answer.allow ? { behavior: 'allow' } : { behavior: 'deny', message: 'The user denied this in Beekeeper.' };
       console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision } }));
     }
     if (answer?.type === 'seen') onlyOpen();
@@ -190,7 +190,7 @@ function startWidget() {
   if (someoneListens()) return true;
   const widget = core.readJson(path.join(core.BASE, 'widget.json'))?.path; // written by the local extension
   if (!widget || !fs.existsSync(widget)) return false;
-  spawn(widget, { detached: true, stdio: 'ignore' }).unref();
+  spawn(widget, ['--on-demand'], { detached: true, stdio: 'ignore' }).unref();
   return true;
 }
 

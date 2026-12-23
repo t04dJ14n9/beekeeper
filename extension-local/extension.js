@@ -29,14 +29,14 @@ function activate(context) {
   widgetPath = context.asAbsolutePath('bin/agent-notifier-widget.exe');
   context.subscriptions.push(
     // Called by the host extension. False means the widget did not get the message.
-    vscode.commands.registerCommand('swarmIt.send', async (message) => (await connected()) && write(message)),
-    vscode.commands.registerCommand('swarmIt.start', () => {
+    vscode.commands.registerCommand('beekeeper.send', async (message) => (await connected()) && write(message)),
+    vscode.commands.registerCommand('beekeeper.start', () => {
       stopped = false;
       return connected();
     }),
-    vscode.commands.registerCommand('swarmIt.focusWindow', focusWindow),
+    vscode.commands.registerCommand('beekeeper.focusWindow', focusWindow),
     vscode.workspace.onDidChangeConfiguration((event) => {
-      if (event.affectsConfiguration('swarmIt')) sendConfig();
+      if (event.affectsConfiguration('beekeeper')) sendConfig();
     }),
   );
   context.subscriptions.push(vscode.window.onDidChangeWindowState(reportFocus));
@@ -83,8 +83,8 @@ async function connect() {
   for (let attempt = 0; attempt < 40 && !stopped; attempt++) {
     if (await open()) return true;
     if (attempt % 8 === 0) { // again every 2 seconds: the first one exits if an older widget is still closing
-      spawn(widgetPath, { detached: true, stdio: 'ignore' }).on('error', (error) => {
-        vscode.window.showErrorMessage(`Swarm It could not start its widget: ${error.message}`);
+      spawn(widgetPath, ['--on-demand'], { detached: true, stdio: 'ignore' }).on('error', (error) => {
+        vscode.window.showErrorMessage(`Beekeeper could not start its widget: ${error.message}`);
       }).unref();
     }
     await sleep(250);
@@ -143,7 +143,7 @@ function receive(message) {
   if (message.type === 'not raised') return raiseSlowly();
   if (message.type === 'quit') stopped = true;
   // Fails when the host extension is not installed in this window, which is fine.
-  vscode.commands.executeCommand('swarmIt.host.receive', message).then(undefined, () => {});
+  vscode.commands.executeCommand('beekeeper.host.receive', message).then(undefined, () => {});
 }
 
 function write(message) {
@@ -153,7 +153,7 @@ function write(message) {
 }
 
 function sendConfig() {
-  const { foldAfterSeconds, edge, foldTo } = vscode.workspace.getConfiguration('swarmIt');
+  const { foldAfterSeconds, edge, foldTo } = vscode.workspace.getConfiguration('beekeeper');
   write({ type: 'config', foldAfterSeconds, edge, foldTo });
 }
 

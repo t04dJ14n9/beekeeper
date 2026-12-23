@@ -1,6 +1,6 @@
-# Swarm It: Agent Notifier
+# Beekeeper: Agent Notifier
 
-One small Windows widget for all your Claude Code, Codex and Cursor CLI sessions, on your PC and over SSH. It tells you when one has finished or needs you, and lets you answer without switching windows.
+An agent notifier to better swarm it: one small Windows widget for all your Claude Code, Codex and Cursor CLI sessions, on your PC and over SSH. It tells you when one has finished or needs you, and lets you answer without switching windows.
 
 ![A question from an agent appears as a card and is answered there](docs/images/answer.gif)
 
@@ -76,13 +76,31 @@ The widget runs on Windows only. Agents can run on Windows or on Linux over Remo
 
 ## Install
 
-There is no Marketplace release yet, so [build the packages](#build) first.
+Pick one. Both show the same widget.
 
-Nothing else is needed: the widget is inside the extension, and the hooks can use the Node.js that comes with VS Code.
+### With VS Code
 
-1. On the PC, install both: `code --install-extension <file>`.
-2. For each SSH host, open a Remote-SSH window and install the host package there too, with **Extensions: Install from VSIX**.
-3. On each machine, run **Swarm It: Install Hooks on This Machine**. It adds them for Claude, and for Codex and Cursor if `~/.codex` or `~/.cursor` exists. In Codex, review and trust them with `/hooks`; until then they do not run. If a tool such as chezmoi manages your Claude settings, add the hooks there instead (on Windows, use `hook.cmd`):
+Needed for agents on SSH hosts, and for opening a session's VS Code terminal or chat.
+
+1. Install [Beekeeper](https://marketplace.visualstudio.com/items?itemName=t04dj14n9.beekeeper) from the Marketplace. It brings [Beekeeper (host)](https://marketplace.visualstudio.com/items?itemName=t04dj14n9.beekeeper-host) with it.
+2. For each SSH host, open a Remote-SSH window and install **Beekeeper (host)** there too.
+3. On each machine, run **Beekeeper: Install Hooks on This Machine** from the Command Palette.
+
+Nothing else is needed: the hooks can use the Node.js that comes with VS Code.
+
+### Standalone
+
+For agents in plain terminals on this PC, without the extension.
+
+1. Download `Beekeeper.exe` from the [latest release](https://github.com/t04dJ14n9/beekeeper/releases/latest) and put it where it can stay.
+2. Run it. It asks before adding its hooks. The file is not signed, so Windows may warn you first.
+3. To keep it running, right-click its tray icon and choose **Start at login**. Otherwise a hook starts it when an agent needs you.
+
+It needs Node.js, or VS Code installed (it does not have to be open).
+
+### Hooks
+
+The hooks go into Claude's settings, and into those of Codex and Cursor if `~/.codex` or `~/.cursor` exists. In Codex, review and trust them with `/hooks`; until then they do not run. If a tool such as chezmoi manages your Claude settings, add the hooks there instead (on Windows, use `hook.cmd`):
 
 ```json
 {

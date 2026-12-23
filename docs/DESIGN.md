@@ -1,6 +1,6 @@
 # Design
 
-How Swarm It works, what was learned about each agent, and what is still open.
+How Beekeeper works, what was learned about each agent, and what is still open.
 
 ## Parts
 
@@ -64,7 +64,7 @@ Every window on one host sees the same files, so the widget must ignore a repeat
 
 The widget listens on a random `127.0.0.1` port and writes `{"port":…,"token":"…"}` to `%LOCALAPPDATA%\agent-notifier\endpoint.json`. The first line on a connection must be `{"type":"hello","token":"…"}`, within 5 seconds.
 
-The two extensions call each other with VS Code commands. The host extension sends with `swarmIt.send(message)`, which returns whether the widget got it. It must register `swarmIt.host.receive(message)` for the replies.
+The two extensions call each other with VS Code commands. The host extension sends with `beekeeper.send(message)`, which returns whether the widget got it. It must register `beekeeper.host.receive(message)` for the replies.
 
 ### Queue and viewing
 
@@ -85,6 +85,10 @@ For a plain terminal, the widget compares the title of the foreground window wit
 ### Local and remote together
 
 `host` tells machines apart. In a local window VS Code runs the host extension on Windows, next to `standalone.js`. Both report the same items, and the widget ignores repeats.
+
+### Standalone
+
+`Beekeeper.exe` is the same program as the widget in the extension. Without `--on-demand` it runs on its own: it stays in the tray, writes the scripts built into it to `~/.agent-notifier`, and offers to add the hooks. The extension and the hooks pass `--on-demand`, and that copy exits 15 seconds after nothing needs it. Only one widget runs at a time. **`extension-host/install.js`** adds the hooks for both.
 
 ### Node.js
 
@@ -147,7 +151,7 @@ Source: [Claude Code hooks](https://code.claude.com/docs/en/hooks).
 
 1. **tmux:** match `pane_pid` with the parents of Claude's process. Pane ids such as `%0` repeat when two tmux servers run. Then find a client in the same session group whose own parents include a VS Code `terminal.processId`, show that terminal, and select the window and pane. With no client attached, one window that has the project open attaches a new terminal.
 2. **Terminal in VS Code:** match the parents of Claude's process with `terminal.processId`. VS Code never answers for a restored terminal whose process is gone, so don't wait forever.
-3. **Claude chat:** `claude-vscode.editor.open` with the session ID, in the window whose extension host started that Claude. Its last argument is `{ programmatic: 'honor-preferred-location' }`: the plain command always opens a tab, and also changes `claudeCode.preferredLocation` to match.
+3. **Claude chat:** `claude-vscode.editor.open` with the session ID, in the window whose extension host started that Claude. The session opens where it already is: a tab, the side bar, or wherever that view was moved. The setting decides only if it is open nowhere. The last argument is `{ programmatic: 'honor-preferred-location' }`: the plain command always opens a tab, and also changes `claudeCode.preferredLocation` to match.
 4. **Raising a VS Code window:** the widget does it, in about 10 ms. Each window's extension reports when it has focus, and the widget answers with the handle of the window in front. A window not focused yet is found by its folder in the title. The last resort, `raise.ps1`, runs `Code.exe --folder-uri <uri>` as `code <folder>` does. It takes 1 to 2 seconds, and Windows refuses it if the user clicks or types meanwhile.
 5. **Plain terminal on the PC:** the widget climbs from the agent's process to the first parent with a window, picks the Windows Terminal tab by name, and raises it. This took 20 to 120 ms. The PowerShell script it replaced took a second.
 6. **Windows focus rules:** only the process with the latest input may take or pass on the foreground, and a click on the page goes to WebView2's process. Sending an empty mouse event first solves this.

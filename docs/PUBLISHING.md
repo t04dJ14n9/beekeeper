@@ -2,10 +2,13 @@
 
 Checked against the [publishing guide](https://code.visualstudio.com/api/working-with-extensions/publishing-extension) on 2026-12-23.
 
-## Before the first release
+Release both extensions with the same version, `beekeeper-host` first, because `beekeeper` lists it as its `extensionPack`. Attach `agent-notifier-widget.exe`, renamed to `Beekeeper.exe`, to a GitHub release.
 
-- **Give each extension a README.** The Marketplace shows it as the extension's page. Image links must be `https`, and SVG images are refused.
-- **Decide how users get both extensions.** An `extensionPack` that lists both should install each on its own side of a Remote-SSH connection. Test this with a pre-release: it cannot be tried with unpublished packages.
+The compiler records the path of your home folder, and so your user name, in the widget. Remove it when building a release (PowerShell):
+
+```powershell
+$env:RUSTFLAGS = "--remap-path-prefix=$HOME=~"; npm run build
+```
 
 ## Upload by hand
 

@@ -250,7 +250,7 @@ function update() {
   invoke('set_tray', {
     visible: config.foldTo !== 'edge',
     ...drawIcon(count, waiting > 0),
-    tooltip: `Swarm It: ${waiting} waiting, ${count - waiting} finished`,
+    tooltip: `Beekeeper: ${waiting} waiting, ${count - waiting} finished`,
   });
   return placed;
 }

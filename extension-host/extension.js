@@ -1,20 +1,14 @@
 // Runs on the machine that holds the workspace: the SSH host, or the PC for a local window.
 const { execFile } = require('node:child_process');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { promisify } = require('node:util');
 const vscode = require('vscode');
 const core = require('./core.js');
+const { addAllHooks, hookFiles, writeLauncher } = require('./install.js');
 
 const run = promisify(execFile);
-const CLAUDE_EVENTS = { Stop: 10, UserPromptSubmit: 10, SessionEnd: 10, PermissionRequest: 86400 }; // seconds
-const CODEX_EVENTS = { ...CLAUDE_EVENTS, SessionStart: 10, SessionEnd: 3, Interrupt: 3 }; // 3 is the most Codex allows for these two
 const parents = new Map(); // process -> itself and its parents, which never change
-
-const CURSOR_EVENTS = ['sessionStart', 'beforeSubmitPrompt', 'afterAgentResponse', 'stop', 'sessionEnd'];
-
-const windows = process.platform === 'win32';
 
 let reporter;
 let editorUsedAt = 0;
@@ -24,7 +18,7 @@ let viewing; // session id last reported, or null
 function activate(context) {
   reporter = new core.Reporter(async (message) => {
     try {
-      return await vscode.commands.executeCommand('swarmIt.send', message);
+      return await vscode.commands.executeCommand('beekeeper.send', message);
     } catch {
       return false; // the local extension is not installed or not ready
     }
@@ -39,8 +33,8 @@ function activate(context) {
   };
   context.subscriptions.push(
     { dispose: () => clearInterval(timer) },
-    vscode.commands.registerCommand('swarmIt.host.receive', receive),
-    vscode.commands.registerCommand('swarmIt.installHooks', installHooks),
+    vscode.commands.registerCommand('beekeeper.host.receive', receive),
+    vscode.commands.registerCommand('beekeeper.installHooks', installHooks),
     vscode.window.onDidChangeTextEditorSelection(inEditor),
     vscode.window.onDidChangeActiveTerminal(() => (terminalUsedAt = Date.now())),
     vscode.window.onDidOpenTerminal(() => (terminalUsedAt = Date.now())),
@@ -186,7 +180,7 @@ function claim(sessionId) {
   return true;
 }
 
-const focusWindow = () => vscode.commands.executeCommand('swarmIt.focusWindow').then(undefined, () => {});
+const focusWindow = () => vscode.commands.executeCommand('beekeeper.focusWindow').then(undefined, () => {});
 
 /** Each output line, split at spaces. The last field may contain spaces, as session names can. */
 async function tmux(command, ...args) {
@@ -215,78 +209,14 @@ async function parentsOf(pid) {
   return parents.get(pid);
 }
 
-/** What the hooks run. Its path never changes, while VS Code's own Node.js moves with every update. */
-function writeLauncher() {
-  const node = process.execPath;
-  if (windows) {
-    // An installed Node.js comes first here, since a waiting hook would keep Code.exe in use during an update.
-    fs.writeFileSync(path.join(core.BASE, 'hook.cmd'), [
-      '@echo off',
-      'for %%N in (node.exe) do if not "%%~$PATH:N"=="" (',
-      '  node "%~dp0hook.js" %*',
-      '  exit /b',
-      ')',
-      'set ELECTRON_RUN_AS_NODE=1',
-      `"${node.replaceAll('%', '%%')}" "%~dp0hook.js" %*`,
-      '',
-    ].join('\r\n'));
-    return;
-  }
-  const launcher = path.join(core.BASE, 'hook');
-  fs.writeFileSync(`${launcher}.${process.pid}`, `#!/bin/sh
-node='${node.replaceAll("'", "'\\''")}'
-[ -x "$node" ] || node=$(command -v node) || exit 0
-ELECTRON_RUN_AS_NODE=1 exec "$node" "\${0%/*}/hook.js" "$@"
-`, { mode: 0o700 });
-  fs.renameSync(`${launcher}.${process.pid}`, launcher); // a hook may be starting right now
-}
-
-/** Forward slashes work in Git Bash, cmd and PowerShell alike. PowerShell cannot run a quoted path. */
-function hookCommand(argument) {
-  const command = path.join(core.BASE, windows ? 'hook.cmd' : 'hook').replaceAll('\\', '/');
-  return (windows && !command.includes(' ') ? command : `"${command}"`) + argument;
-}
-
 async function installHooks() {
-  const home = os.homedir();
-  const files = [[path.join(process.env.CLAUDE_CONFIG_DIR ?? path.join(home, '.claude'), 'settings.json'), CLAUDE_EVENTS, '']];
-  const codexHome = process.env.CODEX_HOME ?? path.join(home, '.codex');
-  if (fs.existsSync(codexHome)) files.push([path.join(codexHome, 'hooks.json'), CODEX_EVENTS, ' codex']);
-  const cursorHome = path.join(home, '.cursor');
-  if (fs.existsSync(cursorHome)) files.push([path.join(cursorHome, 'hooks.json'), CURSOR_EVENTS, ' cursor']);
   const answer = await vscode.window.showInformationMessage(
-    `Add Swarm It's hooks to ${files.map(([file]) => file).join(' and ')} on ${core.HOST}?`,
+    `Add Beekeeper's hooks to ${hookFiles().map(([file]) => file).join(' and ')} on ${core.HOST}?`,
     { modal: true, detail: 'Your other hooks stay, and a backup is saved next to each file. If a tool such as chezmoi manages these files, add the hooks there instead.' },
     'Add Hooks',
   );
   if (!answer) return;
-  for (const file of files) addHooks(...file);
-  vscode.window.showInformationMessage(`Hooks added. Sessions you start from now on will use them.${files.some(([, events]) => events === CODEX_EVENTS) ? ' Codex asks you to review them first.' : ''}`);
-}
-
-function addHooks(file, events, argument) {
-  const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '{}';
-  const settings = JSON.parse(text); // if this fails, VS Code shows the error and this file is not written
-  settings.hooks ??= {};
-  if (events === CURSOR_EVENTS) settings.version ??= 1;
-  const command = hookCommand(argument);
-  const isOurs = (hook) => /[\\/]\.agent-notifier[\\/]hook\b/.test(hook.command); // also as added by earlier versions
-  if (events === CURSOR_EVENTS) { // no groups, unlike the other two
-    for (const event of events) {
-      const hooks = (settings.hooks[event] ??= []);
-      if (!hooks.some(isOurs)) hooks.push({ command, timeout: 10 });
-    }
-  } else for (const [event, timeout] of Object.entries(events)) {
-    const groups = (settings.hooks[event] ??= []);
-    if (groups.some((group) => group.hooks?.some(isOurs))) continue;
-    const hook = { type: 'command', command, timeout };
-    // Codex shows this instead of its own prompt while the hook waits.
-    if (argument && event === 'PermissionRequest') hook.statusMessage = 'Waiting for Swarm It. Dismiss its card to answer here';
-    groups.push({ hooks: [hook] });
-  }
-  if (text !== '{}') fs.writeFileSync(`${file}.swarm-it-backup`, text, { mode: 0o600 });
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(settings, null, 2) + '\n', { mode: 0o600 });
+  vscode.window.showInformationMessage(addAllHooks());
 }
 
 module.exports = { activate, deactivate };

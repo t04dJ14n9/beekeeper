@@ -65,7 +65,7 @@ fn listen(app: AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     fs::write(&temporary, endpoint.to_string())?;
     fs::rename(&temporary, dir.join("endpoint.json"))?;
 
-    start_local_reporter(&app, listener.local_addr()?.port(), &token);
+    start_local_reporter(listener.local_addr()?.port(), &token);
     thread::spawn(move || {
         for (number, stream) in listener.incoming().flatten().enumerate() {
             let (app, token) = (app.clone(), token.clone());
@@ -131,23 +131,130 @@ fn answer(app: &AppHandle, number: u64, message: Value) -> std::io::Result<()> {
 }
 
 /// Reports the Claude sessions on this PC, so that they show up with no VS Code open.
-fn start_local_reporter(app: &AppHandle, port: u16, token: &str) {
-    let Some(script) = std::env::current_exe().ok().map(|exe| exe.with_file_name("standalone.js")) else {
+fn start_local_reporter(port: u16, token: &str) {
+    // The extension brings its own copy. The standalone widget has written one.
+    let beside = std::env::current_exe().ok().map(|exe| exe.with_file_name("standalone.js")).filter(|file| file.exists());
+    let Some(script) = beside.or_else(|| Some(standalone::folder()?.join("standalone.js"))) else {
         return;
     };
-    let start = |node: &str| {
-        let mut command = Command::new(node);
-        command.arg(&script).arg(port.to_string()).env("AGENT_NOTIFIER_TOKEN", token).env("ELECTRON_RUN_AS_NODE", "1");
+    run_node(|command| command.arg(&script).arg(port.to_string()).env("AGENT_NOTIFIER_TOKEN", token).spawn());
+}
+
+/// Tries an installed Node.js, then the one inside VS Code, which the local extension writes down.
+fn run_node<T>(run: impl Fn(&mut Command) -> std::io::Result<T>) -> Option<T> {
+    let text = standalone::folder().and_then(|dir| fs::read_to_string(dir.join("widget.json")).ok()).unwrap_or_default();
+    let paths: Value = serde_json::from_str(&text).unwrap_or_default();
+    let mut programs = vec!["node".to_string()];
+    programs.extend(paths["node"].as_str().map(String::from));
+    for (variable, folder) in [("LOCALAPPDATA", r"Programs\Microsoft VS Code"), ("ProgramFiles", "Microsoft VS Code")] {
+        programs.extend(std::env::var(variable).ok().map(|root| format!(r"{root}\{folder}\Code.exe")));
+    }
+    programs.iter().find_map(|program| {
+        let mut command = Command::new(program);
+        command.env("ELECTRON_RUN_AS_NODE", "1");
         #[cfg(windows)]
         std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000); // CREATE_NO_WINDOW
-        command.spawn().is_ok()
-    };
-    // Without an installed Node.js, use the one inside VS Code. The local extension writes down where that is.
-    if !start("node") {
-        let file = app.path().home_dir().map(|home| home.join(".agent-notifier/widget.json"));
-        let text = file.ok().and_then(|file| fs::read_to_string(file).ok()).unwrap_or_default();
-        let paths: Value = serde_json::from_str(&text).unwrap_or_default();
-        paths["node"].as_str().map(start);
+        run(&mut command).ok()
+    })
+}
+
+/// Running the program by hand, without any extension. It then stays in the tray and brings its own scripts.
+mod standalone {
+    use super::*;
+    use tauri::menu::CheckMenuItem;
+
+    const SCRIPTS: [(&str, &str); 4] = [
+        ("core.js", include_str!("../../../extension-host/core.js")),
+        ("hook.js", include_str!("../../../extension-host/hook.js")),
+        ("install.js", include_str!("../../../extension-host/install.js")),
+        ("standalone.js", include_str!("../../../extension-host/standalone.js")),
+    ];
+    const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+    const NAME: &str = "Beekeeper";
+
+    /// The extension and the hooks start the widget only for as long as it is needed.
+    pub fn is_on() -> bool {
+        !std::env::args().any(|arg| arg == "--on-demand")
+    }
+
+    /// Where Node.js sees the home folder too.
+    pub fn folder() -> Option<std::path::PathBuf> {
+        let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })?;
+        Some(std::path::Path::new(&home).join(".agent-notifier"))
+    }
+
+    pub fn write_scripts() -> Option<()> {
+        let folder = folder()?;
+        fs::create_dir_all(&folder).ok()?;
+        for (name, text) in SCRIPTS {
+            fs::write(folder.join(name), text).ok()?;
+        }
+        Some(())
+    }
+
+    /// Runs install.js. The error is what to show the user.
+    fn install(action: &str) -> Result<String, String> {
+        let script = folder().ok_or("No home folder")?.join("install.js");
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let output = run_node(|command| command.arg(&script).arg(action).arg(&exe).output())
+            .ok_or("Beekeeper needs Node.js or VS Code on this PC. Install one of them, then start Beekeeper again.")?;
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).trim().to_string();
+        if output.status.success() { Ok(text(&output.stdout)) } else { Err(text(&output.stderr)) }
+    }
+
+    /// Offers to add the hooks if some agent lacks them.
+    pub fn offer_hooks(asked_for: bool) {
+        let missing = match install("check") {
+            Ok(files) => files,
+            Err(error) => return native::tell(&error),
+        };
+        if missing.is_empty() {
+            if asked_for {
+                native::tell("The hooks are already in place.");
+            }
+            return;
+        }
+        let question = format!(
+            "Add Beekeeper's hooks to these files?\n\n{missing}\n\nYour other hooks stay, and a backup is saved next to each file. Without the hooks, Beekeeper lists your sessions but shows no cards."
+        );
+        if native::ask(&question) {
+            native::tell(&install("add").unwrap_or_else(|error| error));
+        }
+    }
+
+    fn reg(args: &[&str]) -> bool {
+        let mut command = Command::new("reg");
+        #[cfg(windows)]
+        std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
+        command.args(args).output().is_ok_and(|output| output.status.success())
+    }
+
+    fn starts_at_login() -> bool {
+        reg(&["query", RUN_KEY, "/v", NAME])
+    }
+
+    fn set_start_at_login(on: bool) {
+        let Ok(exe) = std::env::current_exe() else { return };
+        let command = format!("\"{}\" --login", exe.display());
+        if on {
+            reg(&["add", RUN_KEY, "/v", NAME, "/d", &command, "/f"]);
+        } else {
+            reg(&["delete", RUN_KEY, "/v", NAME, "/f"]);
+        }
+    }
+
+    pub fn add_menu_items(app: &AppHandle, menu: &Menu<tauri::Wry>) -> tauri::Result<()> {
+        let login = CheckMenuItem::with_id(app, "login", "Start at login", true, starts_at_login(), None::<&str>)?;
+        menu.insert_items(&[&MenuItem::with_id(app, "hooks", "Add hooks…", true, None::<&str>)?, &login], 0)
+    }
+
+    pub fn on_menu(id: &str) {
+        let id = id.to_string();
+        thread::spawn(move || match id.as_str() {
+            "hooks" => offer_hooks(true),
+            "login" => set_start_at_login(!starts_at_login()),
+            _ => {}
+        });
     }
 }
 
@@ -307,6 +414,25 @@ mod native {
         Err(windows::core::Error::empty())
     }
 
+    #[link(name = "user32")]
+    extern "system" {
+        fn MessageBoxW(owner: *mut c_void, text: *const u16, title: *const u16, kind: u32) -> i32;
+    }
+
+    fn message_box(text: &str, kind: u32) -> i32 {
+        let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
+        // 0x10000 brings it to the front.
+        unsafe { MessageBoxW(std::ptr::null_mut(), wide(text).as_ptr(), wide("Beekeeper").as_ptr(), kind | 0x1_0000) }
+    }
+
+    pub fn tell(text: &str) {
+        message_box(text, 0x40); // an information icon and OK
+    }
+
+    pub fn ask(text: &str) -> bool {
+        message_box(text, 0x24) == 6 // a question icon, Yes and No
+    }
+
     /// Windows hides a new tray icon behind the ^ button. Show it, unless the user has chosen already.
     pub fn show_tray_icon() -> Option<()> {
         use std::{os::windows::process::CommandExt, process::Command};
@@ -355,6 +481,10 @@ mod native {
     }
     pub fn show_tray_icon() -> Option<()> {
         None
+    }
+    pub fn tell(_: &str) {}
+    pub fn ask(_: &str) -> bool {
+        false
     }
     pub fn foreground_title() -> String {
         String::new()
@@ -458,21 +588,39 @@ fn main() {
         .invoke_handler(tauri::generate_handler![ready, foreground_title, open_codex_thread, raise_terminal, send, show, hide, set_tray])
         .setup(|app| {
             let Ok(lock) = lock(app.handle()) else {
+                if standalone::is_on() {
+                    // On its own thread: a message box here would let window events in before the app is ready.
+                    let _ = thread::spawn(|| native::tell("Beekeeper is already running. Its icon is in the tray.")).join();
+                }
                 std::process::exit(0);
             };
             app.manage(lock);
             let handle = app.handle().clone();
-            thread::spawn(move || exit_when_alone(handle));
+            if standalone::is_on() {
+                standalone::write_scripts();
+                if !std::env::args().any(|arg| arg == "--login") {
+                    thread::spawn(move || standalone::offer_hooks(false));
+                }
+            } else {
+                thread::spawn(move || exit_when_alone(handle));
+            }
             thread::spawn(|| {
                 thread::sleep(Duration::from_secs(3)); // Windows lists the icon a moment after it appears
                 native::show_tray_icon();
             });
 
             let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&quit])?;
+            if standalone::is_on() {
+                standalone::add_menu_items(app.handle(), &menu)?;
+            }
             TrayIconBuilder::with_id("tray")
-                .menu(&Menu::with_items(app, &[&quit])?)
+                .menu(&menu)
                 .show_menu_on_left_click(false)
-                .on_menu_event(|app, _| {
+                .on_menu_event(|app, event| {
+                    if event.id() != "quit" {
+                        return standalone::on_menu(event.id().as_ref());
+                    }
                     // Tells the extensions not to start it again.
                     send(json!({ "type": "quit" }), app.state());
                     app.exit(0);
