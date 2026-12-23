@@ -205,7 +205,7 @@ For tests over SSH, close VS Code windows normally. A killed window leaves its e
 
 ## Mac
 
-Tested on 2026-12-23 with macOS 27.3 on Apple silicon, three displays and VS Code 1.151.1. The sessions were made up, but the hook, reporter, widget and packaged extension were real.
+Tested on 2026-12-23 with macOS 27.3 on Apple silicon, three displays and VS Code 1.151.1. Unless noted, the sessions were made up, but the hook, reporter, widget and packaged extension were real.
 
 How it differs from Windows:
 
@@ -218,11 +218,13 @@ How it differs from Windows:
 - The sound is made with Web Audio. Close the `AudioContext` afterwards: an open one keeps a Mac from sleeping.
 - Raising a VS Code window runs its own `code --folder-uri <uri>`. For a session in another terminal the widget brings its app forward.
 
+Checked with a real Claude Code 2.1.357 session and a real mouse: its finished card, denying a command, and answering a question.
+
 Checked with a real mouse: the icon opens and closes the list, one click on Allow reaches the hook and leaves the focus alone, a card stays while pointed at, and Quit. Checked through the accessibility interface: deny, a question's answer, and Open for a VS Code terminal and for Terminal. Also: a card goes away when the terminal answers first, hides while its VS Code terminal is on screen, and shows over a full-screen app.
 
 Still open:
 
-- A real agent session, and monitors with different scales side by side.
+- Allowing a real agent's command, real Codex and Cursor sessions, and monitors with different scales side by side.
 - Picking the right Terminal window or tab, and hiding cards for a plain terminal on screen. Both need a permission from the user.
 - Running without VS Code: the question about adding hooks and **Start at login** are Windows-only.
 - Macs with Intel, and a signed build.
