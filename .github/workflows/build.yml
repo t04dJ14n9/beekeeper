@@ -1,4 +1,4 @@
-# Tests, builds and packages on both systems. The packages are kept as artifacts, to upload to the Marketplace by hand.
+# Tests, builds and packages on both systems, and starts the widget once. The packages are kept as artifacts, to upload to the Marketplace by hand.
 name: Build
 on:
   push:
@@ -22,6 +22,8 @@ jobs:
       - run: npm test
       - run: npm run package
         working-directory: extension-local
+      - run: npm run smoke
+        working-directory: widget
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.os }}

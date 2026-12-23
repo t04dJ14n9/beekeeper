@@ -5,6 +5,7 @@
   "scripts": {
     "marked": "node -e \"require('fs').copyFileSync('node_modules/marked/lib/marked.esm.js', 'ui/marked.js')\"",
     "build": "npm --prefix .. run build && npm run marked && tauri build --no-bundle",
+    "smoke": "node scripts/smoke.mjs",
     "send": "node scripts/send.mjs"
   },
   "devDependencies": {

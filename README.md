@@ -14,13 +14,15 @@ An agent notifier to better swarm it: one small cross-platform widget for all yo
 - **Easy to read.** Results, plans and questions show as formatted Markdown. Commands show exactly as they will run.
 - **Makes a sound, if you like.** Turn on `beekeeper.sound` for two soft notes: rising when an agent waits for you, falling when one has finished.
 
+On a Mac the cards hang from the menu bar icon. It follows your light or dark theme:
+
+![On a Mac, cards with a command and a formatted result under the menu bar icon, in light and dark](docs/images/themes.png)
+
+On Windows they fold to the edge of the screen:
+
 ![Cards fold to the edge of the screen, and the list shows every session](docs/images/sessions.gif)
 
-It follows your light or dark theme:
-
-![The widget in light and dark](docs/images/themes.png)
-
-*The recordings show the real widget on Windows with made-up sessions, on a drawn background. On a Mac the cards hang from the menu bar icon.*
+*The sessions are made up and the backgrounds drawn. The recordings show the widget on Windows.*
 
 ## How it works
 
