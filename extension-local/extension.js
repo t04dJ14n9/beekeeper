@@ -82,7 +82,7 @@ function connected() {
 async function connect() {
   for (let attempt = 0; attempt < 40 && !stopped; attempt++) {
     if (await open()) return true;
-    if (attempt === 0) {
+    if (attempt % 8 === 0) { // again every 2 seconds: the first one exits if an older widget is still closing
       spawn(widgetPath, { detached: true, stdio: 'ignore' }).on('error', (error) => {
         vscode.window.showErrorMessage(`Swarm It could not start its widget: ${error.message}`);
       }).unref();
@@ -102,7 +102,11 @@ async function open() {
   if (isOlder(endpoint.version)) {
     try {
       process.kill(endpoint.process); // left from before an update
-    } catch {} // already gone
+      for (let i = 0; i < 40; i++) {
+        await sleep(50);
+        process.kill(endpoint.process, 0); // throws once it is gone. Until then a new widget would exit as a duplicate
+      }
+    } catch {}
     return false;
   }
   const attempt = net.connect(endpoint.port, '127.0.0.1');

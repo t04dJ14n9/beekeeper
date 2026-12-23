@@ -2,7 +2,7 @@
   "name": "swarm-it-host",
   "displayName": "Swarm It: Agent Notifier (host)",
   "description": "Reports the Claude, Codex and Cursor CLI sessions on this machine to the Swarm It widget and opens their terminals.",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "publisher": "t04dj14n9",
   "license": "MIT",
   "icon": "icon.png",
