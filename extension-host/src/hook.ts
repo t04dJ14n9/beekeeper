@@ -75,7 +75,7 @@ async function main() {
   const request = { ...item, hookPid: process.pid, title };
   // Like Codex, Claude shows the prompt of a background agent only after this hook has ended.
   const held = !!input.agent_id;
-  if (tool === 'AskUserQuestion') save({ ...request, type: 'question', questions: toolInput.questions ?? [] });
+  if (tool === 'AskUserQuestion') save({ ...request, type: 'question', questions: toolInput.questions ?? [], held });
   else save({ ...request, type: 'permission', tool, detail: describe(toolInput), held });
   process.on('exit', () => core.removeItem(item.id));
   for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(signal, () => process.exit());
@@ -85,7 +85,7 @@ async function main() {
     const answer = core.readJson<Answer>(path.join(core.ITEMS, `${item.id}.answer`));
     if (held) {
       missed = core.someoneListens() ? 0 : missed + 1;
-      if (missed > PATIENCE || (answer && answer.type !== 'decision')) return;
+      if (missed > PATIENCE || (answer && answer.type !== 'decision' && answer.type !== 'answer')) return;
     }
     if (answer) {
       const decision = answer.type === 'answer'

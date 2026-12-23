@@ -273,6 +273,19 @@ test('the request of a background agent goes to the terminal once its card is di
   assert.equal(await left.done, '');
 });
 
+test('the question of a fork of Claude gets its answer, and goes to the terminal once dismissed', async () => {
+  const home = new Home().ready().claude('busy').widget();
+  const request = { ...ask, agent_id: 'f1', tool_name: 'AskUserQuestion', tool_input: { questions: [{ question: 'Which color?', options: [{ label: 'Red' }] }] } };
+  const answered = home.hook(request);
+  home.answer((await until(() => home.items()[0])).id, { type: 'answer', answers: { 'Which color?': 'Red' } });
+  assert.deepEqual(decision(await answered.done).updatedInput.answers, { 'Which color?': 'Red' });
+  const dismissed = home.hook(request);
+  const card = await until(() => home.items()[0]);
+  assert.equal(card.held, true);
+  home.answer(card.id, { type: 'dismiss' });
+  assert.equal(await dismissed.done, '');
+});
+
 test('a file left behind by a widget that crashed does not count as a widget', async () => {
   const home = new Home().ready().claude('waiting');
   for (const name of [`${HOST}.${process.pid}`, String(process.pid)]) home.write(path.join(home.base, 'listeners', name), Date.now() - 60_000);

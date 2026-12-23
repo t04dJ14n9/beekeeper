@@ -38,10 +38,11 @@ export interface Session {
 function hostName(): string {
   if (process.platform === 'darwin') {
     // The usual name changes with the network, and even this one when another computer there has it. Keep the first.
-    const file = path.join(BASE, 'host');
-    const kept = readJson<string>(file);
-    if (kept) return kept;
     try {
+      const [, computer] = execFileSync('/usr/sbin/ioreg', ['-rd1', '-c', 'IOPlatformExpertDevice'], { encoding: 'utf8' }).match(/"IOPlatformUUID" = "(.+?)"/)!;
+      const file = path.join(BASE, `host-${computer}`); // this folder may be copied to another Mac, or shared
+      const kept = readJson<string>(file);
+      if (kept) return kept;
       const name = execFileSync('/usr/sbin/scutil', ['--get', 'LocalHostName'], { encoding: 'utf8' }).trim();
       fs.mkdirSync(BASE, { recursive: true, mode: 0o700 });
       writeAtomically(file, name);
@@ -164,7 +165,7 @@ export function removeFinished(sessionId: string): void {
 /** Codex shows its own prompt only after the hook ends, so end it when the user gets there. */
 export function letCodexAsk(shouldEnd: (item: Item) => boolean): void {
   for (const item of readItems()) {
-    if (item.type === 'permission' && item.held && shouldEnd(item)) writeAtomically(path.join(ITEMS, `${item.id}.answer`), { type: 'seen' });
+    if (item.type !== 'finished' && item.held && shouldEnd(item)) writeAtomically(path.join(ITEMS, `${item.id}.answer`), { type: 'seen' });
   }
 }
 
@@ -242,7 +243,8 @@ export class Reporter {
     if (!message.id) return;
     const item = readJson<Item>(path.join(ITEMS, `${path.basename(message.id)}.json`));
     if (!item) return;
-    const { openOnly = false, held = false } = item.type === 'permission' ? item : {};
+    const held = item.type !== 'finished' && item.held;
+    const openOnly = item.type === 'permission' && item.openOnly;
     if (item.type === 'finished' || (openOnly && message.type === 'dismiss')) removeItem(item.id);
     else if (held || message.type === 'answer' || message.type === 'decision') writeAtomically(path.join(ITEMS, `${item.id}.answer`), message);
   }

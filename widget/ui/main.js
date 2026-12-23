@@ -226,7 +226,7 @@ async function reply(key, message, keep = false) {
   const { message: { host, id, sessionId }, element } = cards.get(key);
   const reachable = [...reports.values()].some((report) => report.host === host);
   const delivered = reachable && (await invoke('send', { message: { ...message, host, id, sessionId } }));
-  if (!delivered && message.type !== 'dismiss') {
+  if (!delivered && !['dismiss', 'seen'].includes(message.type)) {
     element.querySelector('.error')?.remove();
     element.append(el('p', { className: 'error', textContent: 'VS Code is not connected. Answer in the terminal.' }));
     update().then(() => element.lastChild.scrollIntoView({ block: 'center' }));
@@ -243,7 +243,7 @@ function remove(key) {
 }
 
 function open() {
-  if (hidden) openedAt = performance.now();
+  openedAt = performance.now();
   folded = false;
   startCountdown();
   return update();
@@ -355,7 +355,7 @@ if (!MAC) setInterval(async () => { // a Mac does not tell other programs' title
   const next = session && sessionOf({ host: localHost, ...session });
   if (viewing.get('foreground') !== next) look({ type: 'viewing', connection: 'foreground', host: localHost, sessionId: session?.sessionId });
   // Some agents ask by themselves only once the card lets go.
-  for (const [key, { message }] of cards) if (message.held && sessionOf(message) === next) reply(key, { type: 'dismiss' });
+  for (const [key, { message }] of cards) if (message.held && sessionOf(message) === next) reply(key, { type: 'seen' });
 }, 1000);
 
 

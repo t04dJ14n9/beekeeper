@@ -20,7 +20,7 @@ interface CardBase {
 
 export type Card = CardBase & (
   | { type: 'finished'; text: string }
-  | { type: 'question'; questions: Question[] }
+  | { type: 'question'; questions: Question[]; held?: boolean }
   // held: the agent waits for this card before it asks by itself. openOnly: it asks already, so the card only leads there.
   | { type: 'permission'; tool: string; detail: string; held?: boolean; openOnly?: boolean }
 );
@@ -60,7 +60,8 @@ export type Reply =
   | { type: 'answer'; host: string; id: string; answers: Record<string, string> }
   | { type: 'decision'; host: string; id: string; allow: boolean }
   | { type: 'reveal'; host: string; sessionId: string; id?: string }
-  | { type: 'dismiss'; host: string; id: string };
+  | { type: 'dismiss'; host: string; id: string }
+  | { type: 'seen'; host: string; id: string }; // a held card, by a user who is at the session itself
 
 export type FromWidget =
   | Reply

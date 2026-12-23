@@ -88,7 +88,7 @@ For a plain terminal, the widget compares the title of the foreground window wit
 
 ### Local and remote together
 
-`host` tells machines apart. It must not change while programs run, so a Mac uses its `LocalHostName`, and keeps the first one in `~/.agent-notifier/host`: the usual host name changes with the network. WSL adds `(WSL)`, since it has the name of its PC. Several hosts may share one home folder, so each leaves the files of the others alone. In a local window the host half runs on the user's computer, inside the local extension and next to `standalone.js`. Both report the same items, and the widget ignores repeats.
+`host` tells machines apart. It must not change while programs run, so a Mac uses its `LocalHostName`, and keeps the first one in `~/.agent-notifier/host-<id of the Mac>`: the usual host name changes with the network. WSL adds `(WSL)`, since it has the name of its PC. Several hosts may share one home folder, so each leaves the files of the others alone. In a local window the host half runs on the user's computer, inside the local extension and next to `standalone.js`. Both report the same items, and the widget ignores repeats.
 
 ### Standalone
 
