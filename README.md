@@ -11,6 +11,7 @@ An agent notifier to better swarm it: one small cross-platform widget for all yo
 - **Lists every session.** Click the menu bar icon on a Mac. On Windows, click the tray icon or the tab at the edge of the screen. Or run **Beekeeper: Show Sessions** from the Command Palette.
 - **Goes there.** Click a session to bring up its VS Code terminal, tmux pane, chat, or tab in Windows Terminal or the Mac's Terminal. For other terminals on a Mac it brings up the app, not the exact window.
 - **Stays out of the way.** Cards fold after 10 seconds, or when you click Hide. On a Mac also when you click another window.
+- **Easy to read.** Results, plans and questions show as formatted Markdown. Commands show exactly as they will run.
 - **Makes a sound, if you like.** Turn on `beekeeper.sound` for two soft notes: rising when an agent waits for you, falling when one has finished.
 
 ![Cards fold to the edge of the screen, and the list shows every session](docs/images/sessions.gif)

@@ -110,7 +110,7 @@ An answer can approve a shell command, so treat this channel as sensitive.
 - Listen on `127.0.0.1` only, on a random port, or use a named pipe limited to the current user.
 - Require a random token before accepting any message. Keep it in a file only the user can read.
 - Create `~/.agent-notifier` with mode 0700. Write files atomically (temporary file, then rename).
-- Render agent text as text, never as HTML.
+- Render agent text as text, never as HTML. Results, plans and questions are Markdown: `marked` only splits them into tokens, and `markdown.js` makes the elements. HTML, comments and pictures show as they were written, and the address of a web link is shown. Commands and other requests stay exactly as they are.
 - If the widget, extension or connection is missing, the hook exits at once with no output. Claude then asks in the terminal as usual.
 - Never approve anything on a timer. Folding a card is not an answer.
 

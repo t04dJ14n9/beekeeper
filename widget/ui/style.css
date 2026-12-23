@@ -56,6 +56,28 @@ button { padding: 0; color: inherit; background: none; border: 0; font: inherit;
 }
 .code { max-height: none; /* never hide a part of what is being allowed */ color: var(--text); font: 12px/1.5 "Cascadia Mono", Consolas, monospace; }
 
+.markdown { max-height: 240px; white-space: pre-line; }
+.plan { max-height: none; }
+.more { mask-image: linear-gradient(#000 calc(100% - 32px), transparent); }
+.markdown > :first-child { margin-top: 0; }
+.markdown :is(p, ul, ol, pre, blockquote, table, h1, h2, h3, h4, h5, h6) { margin: 6px 0 0; }
+.markdown :is(h1, h2, h3, h4, h5, h6) { color: var(--text); font-size: 13px; font-weight: 600; }
+.markdown :is(h1, h2) { font-size: 14px; }
+.markdown :is(ul, ol) { padding-left: 20px; }
+.markdown li { margin-top: 2px; white-space: normal; }
+.markdown .task { margin-left: -18px; list-style: none; }
+.markdown li > :is(p, ul, ol) { margin-top: 2px; }
+.markdown strong, .markdown th { color: var(--text); font-weight: 600; }
+.markdown pre { padding: 6px 8px; color: var(--text); background: var(--hover); border-radius: 6px; font: 12px/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace; white-space: pre-wrap; }
+.markdown blockquote { padding-left: 10px; border-left: 2px solid var(--line); }
+.markdown hr { margin: 8px 0; border: 0; border-top: 1px solid var(--line); }
+.markdown table { border-collapse: collapse; }
+.markdown :is(th, td) { padding: 3px 12px 3px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+.markdown :is(th, td)[align="right"] { text-align: right; }
+.markdown :is(th, td)[align="center"] { text-align: center; }
+:is(.markdown, form) code { padding: 1px 4px; color: var(--text); background: var(--hover); border-radius: 4px; font: 12px ui-monospace, "Cascadia Mono", Consolas, monospace; }
+.link { text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 2px; }
+
 fieldset { margin: 10px 0 0; padding: 0; border: 0; }
 legend { margin-bottom: 4px; padding: 0; }
 label { display: flex; align-items: center; margin: 0 -8px; padding: 5px 8px; border-radius: 6px; }

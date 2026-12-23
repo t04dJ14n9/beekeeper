@@ -1,4 +1,5 @@
 import { chime } from './chime.js';
+import { inline, markdown } from './markdown.js';
 import { menuBarIcon, trayIcon } from './swarm.js';
 
 const { invoke } = window.__TAURI__.core;
@@ -179,8 +180,13 @@ function notHere(message, where) {
 }
 
 function finished(key, message) {
+  const text = el('div', { className: 'text markdown' }, ...markdown(message.text));
+  // Fades at the end while there is more to scroll to.
+  const fade = () => text.classList.toggle('more', text.scrollHeight - text.scrollTop - text.clientHeight > 2);
+  text.onscroll = fade;
+  new ResizeObserver(fade).observe(text);
   return [
-    el('p', { className: 'text', textContent: message.text }),
+    text,
     el('div', { className: 'actions' }, openButton(key, false)),
   ];
 }
@@ -191,8 +197,9 @@ function permission(key, message) {
   allow.onclick = () => reply(key, { type: 'decision', allow: true });
   deny.onclick = () => reply(key, { type: 'decision', allow: false });
   return [
-    el('p', { className: 'text', textContent: `Allow ${message.tool}?` }),
-    el('p', { className: 'text code', textContent: message.detail }),
+    el('p', { className: 'text', textContent: message.tool === 'ExitPlanMode' ? 'Approve this plan?' : `Allow ${message.tool}?` }),
+    // A command must show exactly as it will run. Only a plan is meant to be read as Markdown.
+    message.tool === 'ExitPlanMode' ? el('div', { className: 'text markdown plan' }, ...markdown(message.detail)) : el('p', { className: 'text code', textContent: message.detail }),
     el('div', { className: 'actions' }, ...(message.openOnly ? [] : [allow, deny]), openButton(key, true)),
   ];
 }
@@ -204,8 +211,8 @@ function question(key, message) {
       el('input', { type: q.multiSelect ? 'checkbox' : 'radio', name: `${key}-${index}`, value: option.label }));
     const labels = q.options.map((option, i) =>
       el('label', {}, inputs[i],
-        el('span', {}, option.label, el('small', { textContent: option.description ?? '' }))));
-    const node = el('fieldset', {}, el('legend', { textContent: q.question }), ...labels);
+        el('span', {}, ...inline(option.label), el('small', {}, ...inline(option.description ?? '')))));
+    const node = el('fieldset', {}, el('legend', {}, ...inline(q.question)), ...labels);
     return { node, question: q.question, chosen: () => inputs.filter((i) => i.checked).map((i) => i.value) };
   });
   const form = el('form', {}, ...fields.map((f) => f.node),

@@ -3,10 +3,12 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "npm --prefix .. run build && tauri build --no-bundle",
+    "marked": "node -e \"require('fs').copyFileSync('node_modules/marked/lib/marked.esm.js', 'ui/marked.js')\"",
+    "build": "npm --prefix .. run build && npm run marked && tauri build --no-bundle",
     "send": "node scripts/send.mjs"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2.13.1"
+    "@tauri-apps/cli": "^2.13.1",
+    "marked": "^18.4.4"
   }
 }

@@ -223,7 +223,8 @@ function threadName(id: string): string | undefined {
 function describe(toolInput: Input['tool_input']): string {
   const text = Object.entries(toolInput).map(([name, value]) => {
     const shown = typeof value === 'string' ? value : JSON.stringify(value);
-    return name === 'command' || name === 'plan' ? shown : `${name}: ${shown}`;
+    if (name === 'plan') return `${shown}\n`; // Markdown, so what follows needs a line between
+    return name === 'command' ? shown : `${name}: ${shown}`;
   }).join('\n');
   const more = text.length - LONGEST;
   return more > 0 ? `${text.slice(0, LONGEST)}\n\n${more} more characters are not shown here. Open the session to read them.` : text;
