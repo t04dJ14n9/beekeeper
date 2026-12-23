@@ -1,0 +1,12 @@
+{
+  "name": "agent-notifier-widget",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tauri build --no-bundle",
+    "send": "node scripts/send.mjs"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1"
+  }
+}

@@ -1,0 +1,204 @@
+# Design
+
+How Agent Notifier works, what was learned about each agent, and what is still open.
+
+## Parts
+
+Two extensions are needed because one extension runs on only one side of an SSH connection.
+
+```mermaid
+graph LR
+  subgraph Linux host
+    A[Claude Code] --> H[hook.js]
+    H <--> F[Files in ~/.agent-notifier]
+    F <--> R[Host extension]
+  end
+  subgraph Windows PC
+    U[Local extension] <--> W[Widget]
+    W <--> S[standalone.js]
+    S <--> G[Files in ~/.agent-notifier]
+    G <--> K[hook.js]
+    K --- C[Claude Code]
+  end
+  R <-->|VS Code commands| U
+```
+
+- **`extension-host/hook.js`:** Claude runs it for `Stop`, `UserPromptSubmit`, `SessionEnd` and `PermissionRequest`. It writes an item file. For a permission request it then waits for an answer file, or for the session to stop waiting. On the PC it starts the widget when nothing else has.
+- **`extension-host/core.js`:** the reporter. It watches the item files and Claude's session files, and sends changes. It runs in the host extension, and in `standalone.js` for the PC. Several copies can run at once.
+- **`extension-host/extension.js`** (`extensionKind: ["workspace"]`): the reporter, plus what only VS Code knows: which session is on screen, and how to open one.
+- **`extension-local/`** (`extensionKind: ["ui"]`): starts one widget for all windows, relays messages and raises its window. VS Code routes `executeCommand` between the two sides, so no extra SSH tunnel is needed.
+- **`widget/`:** a Tauri 2 app shipped inside the local extension. The page holds all state. Rust handles the window, tray and socket.
+- **`extension-host/focus.ps1`:** raises a plain terminal's window and selects its Windows Terminal tab.
+
+### Messages
+
+One JSON object per line between the local extension and the widget:
+
+```jsonc
+// to the widget
+{"type":"config","foldAfterSeconds":10,"edge":"right","foldTo":"both"}   // edge | tray | both
+{"type":"finished","id":"…","host":"…","sessionId":"…","project":"…","title":"…","text":"…"}
+{"type":"question","id":"…","host":"…","sessionId":"…","project":"…","questions":[/* Claude's questions array */]}
+{"type":"permission","id":"…","host":"…","sessionId":"…","project":"…","tool":"Bash","detail":"touch a.txt"}
+{"type":"open","host":"…","ids":["…"]}            // first after connecting: drop any other card of this host
+{"type":"sessions","host":"…","sessions":[{"sessionId":"…","name":"…","project":"…","status":"busy"}]}
+{"type":"withdraw","host":"…","id":"…"}          // answered elsewhere: remove the card
+{"type":"viewing","host":"…","sessionId":"…"}     // this window shows that session now; no sessionId: none
+
+// from the widget
+{"type":"answer","host":"…","id":"…","answers":{"Which color?":"Green"}}
+{"type":"decision","host":"…","id":"…","allow":true}
+{"type":"reveal","host":"…","sessionId":"…","id":"…"}  // no id when opened from the session list
+{"type":"dismiss","host":"…","id":"…"}
+{"type":"quit"}                                   // the user chose Quit: don't start the widget again
+
+// from standalone.js only
+{"type":"local","host":"…"}                       // the name of this PC
+{"type":"hold","hold":true}                       // keep the widget open for this PC's sessions
+
+// from the local extension to the host extension only
+{"type":"closed"}                                 // the widget connection ended
+{"type":"connected"}                              // new widget connection: send open items and viewing again
+```
+
+Every window on one host sees the same files, so the widget must ignore a repeated `host` + `id`. Its replies go to every connected window, so writing an answer twice must be harmless.
+
+The widget listens on a random `127.0.0.1` port and writes `{"port":…,"token":"…"}` to `%LOCALAPPDATA%\agent-notifier\endpoint.json`. The first line on a connection must be `{"type":"hello","token":"…"}`, within 5 seconds.
+
+The two extensions call each other with VS Code commands. The host extension sends with `agentNotifier.send(message)`, which returns whether the widget got it. It must register `agentNotifier.host.receive(message)` for the replies.
+
+### Queue and viewing
+
+The widget keeps the queue: questions and permissions first, then finished sessions, oldest first. Each window reports what it shows, because only the focused window knows, and the widget combines the reports.
+
+- A finished session leaves the queue when it is viewed, opened or dismissed. If it finishes while viewed, it is not added.
+- A question for a viewed session is hidden, and comes back if the user looks away before answering.
+- A new result replaces the older one from the same session.
+
+The host extension reports a session as viewed only when all of these hold. If unsure it reports none, since an extra card is better than a missed question.
+
+1. `window.state` has both `focused` and `active`.
+2. The session runs in `window.activeTerminal`. VS Code keeps that set while the user types in a file, so typing in an editor cancels it, until the user switches terminals or prompts the session.
+3. In tmux, its pane is the active one for that terminal's own client. The `focused` client flag is no help while `focus-events` is off: it is then always set.
+
+For a plain terminal, the widget compares the title of the foreground window with the names of the PC's sessions.
+
+### Local and remote together
+
+`host` tells machines apart. In a local window VS Code runs the host extension on Windows, next to `standalone.js`. Both report the same items, and the widget ignores repeats.
+
+### Security
+
+An answer can approve a shell command, so treat this channel as sensitive.
+
+- Listen on `127.0.0.1` only, on a random port, or use a named pipe limited to the current user.
+- Require a random token before accepting any message. Keep it in a file only the user can read.
+- Create `~/.agent-notifier` with mode 0700. Write files atomically (temporary file, then rename).
+- Render agent text as text, never as HTML.
+- If the widget, extension or connection is missing, the hook exits at once with no output. Claude then asks in the terminal as usual.
+- Never approve anything on a timer. Folding a card is not an answer.
+
+## How Claude's hooks behave
+
+Tested with Claude Code 2.1.355 to 2.1.357 on Linux, and the main cases again on Windows, on 2026-12-23.
+
+| Question | Result |
+|---|---|
+| Can a hook answer a selection box? | Yes. `PermissionRequest` fires for `AskUserQuestion`, and its answer was accepted |
+| Can the terminal still answer meanwhile? | Yes. Both show the question, and the first answer wins |
+| Does this work for a normal permission prompt? | Yes, tested with a Bash command |
+| Can a permission be denied? | Yes, on both systems. Claude sees the `message` |
+| Does it fire in auto mode? | Yes for `AskUserQuestion` |
+| Is the hook stopped when the terminal answers first? | **No.** It keeps running, so stale cards must be withdrawn by us |
+| Is the hook stopped when the user presses Esc? | Yes, with SIGTERM |
+| Can `PreToolUse` answer too? | Yes, single and multi-select. But the terminal shows no selection box while it waits, so **don't use it** |
+
+**How to detect a terminal answer:** Claude keeps `~/.claude/sessions/<claude pid>.json`. During a prompt its `status` was `waiting`, with `waitingFor` set to `input needed` or `permission prompt`. It changed to `busy` within 0.1 s of the terminal answer. `PostToolUse` is slower: it arrives only after the command finishes. This file is undocumented. If it goes away, `Stop` and `UserPromptSubmit` still clear finished items.
+
+The same file also holds `sessionId`, `cwd`, `entrypoint` (`cli` or `claude-vscode`), `name` and `tmux`.
+
+### Shapes to use
+
+Answer to a question. Return the whole original `tool_input` with `answers` added:
+
+```json
+{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{
+  "behavior":"allow",
+  "updatedInput":{"questions":["…unchanged…"],"answers":{"Which color?":"Green"}}}}}
+```
+
+- Each question has `question`, `header`, `options` (`label`, `description`) and `multiSelect`.
+- Multi-select answers are the labels joined with `, `. That separator was tested only through `PreToolUse`.
+- Permission: `"behavior":"allow"`, or `"behavior":"deny"` with `"message"`.
+- `PermissionRequest` input has no `tool_use_id`, so make your own request id.
+- `Stop` input includes `last_assistant_message`, which is the result text, and `background_tasks`.
+- The default timeout for command hooks is 600 seconds.
+
+Source: [Claude Code hooks](https://code.claude.com/docs/en/hooks).
+
+### Finding the right terminal
+
+1. **tmux:** match `pane_pid` with the parents of Claude's process. Pane ids such as `%0` repeat when two tmux servers run. Then find a client in the same session group whose own parents include a VS Code `terminal.processId`, show that terminal, and select the window and pane. With no client attached, one window that has the project open attaches a new terminal.
+2. **Terminal in VS Code:** match the parents of Claude's process with `terminal.processId`. VS Code never answers for a restored terminal whose process is gone, so don't wait forever.
+3. **Claude chat tab:** `claude-vscode.editor.open` with the session ID, in the window whose extension host started that Claude. **Not tested.**
+4. **Raising a VS Code window:** the widget does it, in about 10 ms. Each window's extension reports when it has focus, and the widget answers with the handle of the window in front. A window not focused yet is found by its folder in the title. The last resort, `raise.ps1`, runs `Code.exe --folder-uri <uri>` as `code <folder>` does. It takes 1 to 2 seconds, and Windows refuses it if the user clicks or types meanwhile.
+5. **Windows focus rules:** only the process with the latest input may take or pass on the foreground, and a click on the page goes to WebView2's process. Sending an empty mouse event first solves this.
+6. **Codex panel:** `vscode.openWith` with `openai-codex://route/local/<session id>` and the editor `chatgpt.conversationEditor`. Undocumented. **Codex desktop app:** the widget opens `codex://threads/<session id>`. Not tested.
+
+## Codex
+
+Tested with Codex 0.180.0 on Linux, and with the Codex in the VS Code extension on Windows, on 2026-12-23.
+
+- Hooks go in `~/.codex/hooks.json`. The user must trust each one with `/hooks`, and again after its command changes.
+- **Codex shows its own prompt only after the `PermissionRequest` hook ends.** So the hook holds the request only until the user answers in the widget, dismisses the card, clicks Open, or looks at the session. The panel can show any thread, so being in its VS Code window counts as looking. After looking, the card stays with only Open, until the transcript grows.
+- For the desktop app nothing is held, since we cannot tell when the user looks at it.
+- `PermissionRequest` also fires when `approvals_reviewer` is `auto_review`. The hook reads that from the transcript and does nothing.
+- Codex has no file of running sessions. The hook keeps `~/.agent-notifier/codex/<session id>.json` with the pid of the Codex process.
+- The first line of the transcript says who started the thread. Threads from `codex exec`, other programs and subagents are ignored.
+- No hook fires for Codex's multiple-choice questions, so they raise no card.
+
+## Status
+
+Tested on 2026-12-23 with real sessions unless noted:
+
+| Case | Windows | Linux over Remote-SSH |
+|---|---|---|
+| Question answered in the widget | Yes | Yes, in tmux |
+| Permission denied | Yes | Yes, hook only |
+| Terminal answers first | Yes, card gone in 0.24 s | No |
+| No card for a session on screen | Plain window | tmux in a VS Code terminal |
+| Open the session | PowerShell window, Windows Terminal tab, VS Code terminal | tmux pane, attached or not |
+| Hook starts the widget with no VS Code open | Yes | Not possible |
+
+Still open:
+
+- Codex in the desktop app, and a Codex card answered with a real click.
+- Clicking the tray icon and its Quit item, 125% and 150% scaling, and changing the monitor setup.
+- Claude's VS Code chat tab: answering it, viewing it and opening it.
+- Free-text answers ("Type something else"). The format is not documented, and the widget never takes keyboard focus.
+- Permission prompts in parallel: one answered in the terminal clears its card only when the session stops waiting.
+- Mac: the reporter and hook should run there, but the widget is not built for it and opening a Terminal window is not written.
+
+For tests over SSH, close VS Code windows normally. A killed window leaves its extension host running on the server for hours.
+
+## Set up Windows
+
+- Git, Node.js and VS Code with Remote-SSH.
+- Rust from [rustup.rs](https://rustup.rs), with the default MSVC toolchain.
+- Visual Studio Build Tools, "Desktop development with C++".
+- WebView2 runtime. Check that it is installed.
+
+[Tauri's prerequisites page](https://v2.tauri.app/start/prerequisites/) is the reference. On 2026-12-23 the latest stable `tauri` crate was 2.13.1. Tauri was picked for size: one published test put a minimal app at about 3 MB, against 85 MB for Electron.
+
+## Later: other agents and systems
+
+- **Codex:** `PermissionRequest` accepts allow or deny, and `Stop` has `last_assistant_message`. No hook for its multiple-choice questions was found. New hooks need the user's trust once. [Codex hooks](https://learn.chatgpt.com/docs/hooks)
+- **cursor-agent:** expect "finished" only. AgentBar reports that its hooks can refuse but not approve. Test on the installed version first.
+- **Mac:** menu bar icon. **Linux:** GNOME has no built-in tray, and window placement on Wayland is untested.
+
+## Projects to learn from
+
+- [Coucou](https://github.com/Louis-CFM/coucou) (MIT): the closest widget. Its Windows app is also Tauri, in `windows/`. Its name, mascot and sounds are not MIT.
+- [AgentBar for Windows](https://github.com/michalstrnadel/AgentBar-Windows) (MIT): request and answer files, tray icon.
+- [CodeIsland](https://github.com/wxtsky/CodeIsland) (MIT): SSH hosts and tmux jumps, Mac only.
+- [SessionDeck](https://github.com/len5ky/sessiondeck): two extensions across SSH. Its licence is not open source, so its code was not used.

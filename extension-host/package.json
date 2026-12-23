@@ -1,0 +1,21 @@
+{
+  "name": "agent-notifier-host",
+  "displayName": "Agent Notifier (host)",
+  "description": "Reports the Claude and Codex sessions on this machine to the Agent Notifier widget and opens their terminals.",
+  "version": "0.2.0",
+  "publisher": "t04dj14n9",
+  "icon": "icon.png",
+  "categories": ["Other"],
+  "keywords": ["claude code", "codex", "agent", "notification", "tmux"],
+  "repository": { "type": "git", "url": "https://github.com/t04dJ14n9/agent-notifier.git", "directory": "extension-host" },
+  "engines": { "vscode": "^1.100.0" },
+  "extensionKind": ["workspace"],
+  "main": "extension.js",
+  "activationEvents": ["onStartupFinished"],
+  "contributes": {
+    "commands": [{ "command": "agentNotifier.installHooks", "title": "Install Hooks on This Machine", "category": "Agent Notifier" }]
+  },
+  "scripts": {
+    "package": "npx --yes @vscode/vsce package --skip-license"
+  }
+}

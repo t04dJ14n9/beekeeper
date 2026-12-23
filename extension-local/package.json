@@ -1,0 +1,39 @@
+{
+  "name": "agent-notifier-local",
+  "displayName": "Agent Notifier (local)",
+  "description": "Starts the Agent Notifier widget and passes messages between it and VS Code.",
+  "version": "0.2.0",
+  "publisher": "t04dj14n9",
+  "icon": "icon.png",
+  "categories": ["Other"],
+  "keywords": ["claude code", "codex", "agent", "notification", "tmux"],
+  "repository": { "type": "git", "url": "https://github.com/t04dJ14n9/agent-notifier.git", "directory": "extension-local" },
+  "engines": { "vscode": "^1.100.0" },
+  "os": ["win32"],
+  "extensionKind": ["ui"],
+  "main": "extension.js",
+  "activationEvents": ["onStartupFinished", "onCommand:agentNotifier.send"],
+  "contributes": {
+    "commands": [{ "command": "agentNotifier.start", "title": "Start Widget", "category": "Agent Notifier" }],
+    "configuration": {
+      "title": "Agent Notifier",
+      "properties": {
+        "agentNotifier.foldAfterSeconds": {
+          "type": "number", "default": 10, "minimum": 1, "scope": "application",
+          "description": "Fold the cards after this many seconds."
+        },
+        "agentNotifier.edge": {
+          "type": "string", "enum": ["right", "left"], "default": "right", "scope": "application",
+          "description": "Side of the screen for the cards and the folded tab."
+        },
+        "agentNotifier.foldTo": {
+          "type": "string", "enum": ["both", "edge", "tray"], "default": "both", "scope": "application",
+          "description": "Where folded cards go: a tab at the edge of the screen, the tray icon, or both."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "package": "node scripts/copy-widget.mjs && npx --yes @vscode/vsce package --target win32-x64 --skip-license"
+  }
+}

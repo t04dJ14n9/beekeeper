@@ -1,0 +1,110 @@
+# Agent Notifier
+
+One small Windows widget for all your Claude Code and Codex sessions, on your PC and over SSH. It tells you when one has finished or needs you, and lets you answer without switching windows.
+
+![A question from an agent appears as a card and is answered there](docs/images/answer.gif)
+
+## What it does
+
+- **Answers from the card.** Allow or deny a command, or pick from a question's options. The card never takes your keyboard focus.
+- **Queues what you missed.** Requests come first, then finished sessions you have not looked at. Nothing pops up for a session already on your screen.
+- **Lists every session.** Click the tab at the edge of the screen or the tray icon.
+- **Goes there.** Click a session to bring up its VS Code terminal, tmux pane, Windows Terminal tab or chat.
+- **Stays out of the way.** Cards fold after 10 seconds, or when you click Hide.
+
+![Cards fold to the edge of the screen, and the list shows every session](docs/images/sessions.gif)
+
+It follows your light or dark theme:
+
+![The widget in light and dark](docs/images/themes.png)
+
+*The recordings show the real widget with made-up sessions, on a drawn background.*
+
+## How it works
+
+```mermaid
+graph LR
+  subgraph host[SSH host]
+    A[Claude Code or Codex] --> H[Hook]
+    H <--> R[Host extension]
+  end
+  subgraph pc[Windows PC]
+    L[Local extension] <--> W[Widget]
+    W <--> S[Local reporter]
+    S <--> K[Hook]
+    B[Claude Code or Codex] --> K
+  end
+  R <-->|VS Code connection| L
+```
+
+The agent runs a small hook when it finishes or needs you. On an SSH host, the message travels through the connection VS Code already has, so there are no extra ports or tunnels. On the PC it works even with VS Code closed.
+
+What happens when an agent asks:
+
+```mermaid
+sequenceDiagram
+  participant A as Agent
+  participant H as Hook
+  participant W as Widget
+  participant U as You
+  A->>H: May I run this command?
+  H->>W: Show a card
+  alt You answer the card
+    U->>W: Allow
+    W->>H: Allow
+    H->>A: Allow
+  else You go to the session
+    U->>A: Answer in the terminal
+    H->>W: Remove the card
+  end
+```
+
+Folding or ignoring a card never answers it. If the widget is not running, the agent asks in its terminal as usual.
+
+## What works with what
+
+| | Claude Code | Codex |
+|---|---|---|
+| Finished cards, session list, open the session | Yes | Yes |
+| Allow or deny | Yes | Yes. Its own prompt appears once you look at the session, click Open or dismiss the card |
+| Multiple-choice questions | Yes | No, it has no hook for them |
+| Approvals reviewed automatically | Not applicable | No card |
+
+The widget runs on Windows only. Agents can run on Windows or on Linux over Remote-SSH. Known gaps are listed in the [design notes](docs/DESIGN.md#status).
+
+## Install
+
+There is no Marketplace release yet, so [build the packages](#build) first.
+
+You need Node.js on every machine that runs an agent.
+
+1. On the PC, install both: `code --install-extension <file>`.
+2. For each SSH host, open a Remote-SSH window and install the host package there too, with **Extensions: Install from VSIX**.
+3. On each machine, run **Agent Notifier: Install Hooks on This Machine**. It adds them for Claude, and for Codex if `~/.codex` exists. In Codex, review and trust them with `/hooks`; until then they do not run. If a tool such as chezmoi manages your Claude settings, add the hooks there instead:
+
+```json
+{
+  "hooks": {
+    "Stop": [{ "hooks": [{ "type": "command", "command": "node \"$HOME/.agent-notifier/hook.js\"", "timeout": 10 }] }],
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "node \"$HOME/.agent-notifier/hook.js\"", "timeout": 10 }] }],
+    "SessionEnd": [{ "hooks": [{ "type": "command", "command": "node \"$HOME/.agent-notifier/hook.js\"", "timeout": 10 }] }],
+    "PermissionRequest": [{ "hooks": [{ "type": "command", "command": "node \"$HOME/.agent-notifier/hook.js\"", "timeout": 86400 }] }]
+  }
+}
+```
+
+Sessions started before the hooks were added appear in the list but send no cards.
+
+## Build
+
+With the [Windows tools](docs/DESIGN.md#set-up-windows) installed:
+
+```sh
+cd widget && npm install && npm run build
+cd ../extension-local && npm run package
+cd ../extension-host && npm run package
+```
+
+To try the widget with made-up events, start `widget/src-tauri/target/release/agent-notifier-widget.exe` and run `npm run send` in `widget/` within 15 seconds. It exits 15 seconds after its last connection closes.
+
+See [docs/DESIGN.md](docs/DESIGN.md) for the design, and [docs/PUBLISHING.md](docs/PUBLISHING.md) for releases.

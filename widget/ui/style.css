@@ -1,0 +1,108 @@
+:root {
+  color-scheme: light dark;
+  --surface: light-dark(#fcfcfc, #1c1c1e);
+  --line: light-dark(#0000001a, #ffffff1a);
+  --hover: light-dark(#0000000a, #ffffff0f);
+  --text: light-dark(#1a1a1a, #ededed);
+  --muted: light-dark(#6b6b6b, #9a9a9a);
+  --attention: light-dark(#d9480f, #ff8c42); /* only for what needs the user */
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  margin: 0;
+  overflow: hidden;
+  color: var(--text);
+  font: 13px/1.5 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  user-select: none;
+}
+button { padding: 0; color: inherit; background: none; border: 0; font: inherit; }
+
+#panel {
+  width: 348px;
+  max-height: 100vh;
+  overflow-y: auto;
+  scrollbar-width: none;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.card { position: relative; padding: 14px 16px; animation: appear 0.16s ease-out; }
+.card:not([hidden]) ~ .card, #queue:has(.card:not([hidden])) + #sessions { border-top: 1px solid var(--line); }
+@keyframes appear { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+
+.top { display: flex; align-items: center; gap: 8px; }
+.title { flex: 1; font-weight: 600; }
+.title, .name, .from { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.from { max-width: 45%; color: var(--muted); font-size: 12px; }
+.dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--line); }
+.dot.waiting { background: var(--attention); }
+.dot.busy { background: var(--muted); animation: breathe 1.6s ease-in-out infinite alternate; }
+@keyframes breathe { from { opacity: 0.3; } }
+.close { position: absolute; right: 14px; width: 20px; color: var(--muted); opacity: 0; }
+.card:hover .close { opacity: 1; }
+.card:hover .from { visibility: hidden; } /* the close button takes its place */
+.close:hover { color: var(--text); }
+
+.text {
+  margin: 6px 0 0;
+  max-height: 160px;
+  overflow-y: auto;
+  scrollbar-width: none;
+  color: var(--muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.code { color: var(--text); font: 12px/1.5 "Cascadia Mono", Consolas, monospace; }
+
+fieldset { margin: 10px 0 0; padding: 0; border: 0; }
+legend { margin-bottom: 4px; padding: 0; }
+label { display: flex; align-items: center; margin: 0 -8px; padding: 5px 8px; border-radius: 6px; }
+label:hover { background: var(--hover); }
+label span { flex: 1; }
+label small { display: block; color: var(--muted); font-size: 12px; }
+label input { position: absolute; opacity: 0; }
+label::after { content: "✓"; visibility: hidden; }
+label:has(:checked) { background: var(--hover); }
+label:has(:checked)::after { visibility: visible; }
+
+.actions { display: flex; align-items: center; gap: 16px; margin-top: 12px; }
+.actions button { color: var(--muted); }
+.actions button:hover { color: var(--text); }
+.actions .primary { padding: 4px 14px; color: var(--surface); background: var(--text); border-radius: 6px; }
+.actions .primary:hover { color: var(--surface); opacity: 0.85; }
+.actions .primary:disabled { opacity: 0.25; }
+.error { margin: 8px 0 0; color: var(--attention); }
+
+#sessions { padding: 8px; }
+.session { display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px 8px; border-radius: 6px; text-align: left; }
+.session:hover { background: var(--hover); }
+.name { flex: 1; }
+.empty { padding: 6px 8px; color: var(--muted); }
+
+#hide {
+  position: sticky;
+  bottom: 0;
+  display: block;
+  width: 100%;
+  padding: 5px;
+  color: var(--muted);
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+}
+#hide:hover { color: var(--text); }
+
+#tab {
+  width: 32px;
+  height: 36px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-right: 0;
+  border-radius: 10px 0 0 10px;
+  font-size: 12px;
+  font-weight: 600;
+}
+#tab.waiting { color: var(--attention); }
+#tab.left { border-right: 1px solid var(--line); border-left: 0; border-radius: 0 10px 10px 0; }

@@ -1,0 +1,156 @@
+// Runs on the PC, in every VS Code window, local or remote. All windows share one widget.
+const { spawn } = require('node:child_process');
+const { mkdir, readFile, writeFile } = require('node:fs/promises');
+const net = require('node:net');
+const os = require('node:os');
+const path = require('node:path');
+const { createInterface } = require('node:readline');
+const vscode = require('vscode');
+
+const ENDPOINT = path.join(process.env.LOCALAPPDATA, 'agent-notifier', 'endpoint.json');
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+let version;
+let widgetPath;
+let raiseScript;
+let userData; // --user-data-dir of this VS Code, if it is not the usual one
+let socket; // set while connected
+let handle; // this window's, from the widget
+let connecting; // the attempt in progress, if any
+let stopped = false; // the user quit the widget, or this window is closing
+
+function activate(context) {
+  // VS Code finds its running copy by the exact spelling of this folder, so restore the drive's capital letter.
+  const folder = context.globalStorageUri.fsPath.split(/[\\/]User[\\/]/)[0].replace(/^[a-z]:/, (drive) => drive.toUpperCase());
+  const usual = path.join(process.env.APPDATA, path.basename(folder));
+  userData = folder.toLowerCase() === usual.toLowerCase() ? [] : ['--user-data-dir', folder];
+  raiseScript = context.asAbsolutePath('raise.ps1');
+  version = context.extension.packageJSON.version;
+  widgetPath = context.asAbsolutePath('bin/agent-notifier-widget.exe');
+  context.subscriptions.push(
+    // Called by the host extension. False means the widget did not get the message.
+    vscode.commands.registerCommand('agentNotifier.send', async (message) => (await connected()) && write(message)),
+    vscode.commands.registerCommand('agentNotifier.start', () => {
+      stopped = false;
+      return connected();
+    }),
+    vscode.commands.registerCommand('agentNotifier.focusWindow', focusWindow),
+    vscode.workspace.onDidChangeConfiguration((event) => {
+      if (event.affectsConfiguration('agentNotifier')) sendConfig();
+    }),
+  );
+  context.subscriptions.push(vscode.window.onDidChangeWindowState(reportFocus));
+  connected();
+  // Lets a hook on this PC start the widget when no VS Code is open.
+  const base = path.join(os.homedir(), '.agent-notifier');
+  mkdir(base, { recursive: true, mode: 0o700 })
+    .then(() => writeFile(path.join(base, 'widget.json'), JSON.stringify({ path: widgetPath })));
+}
+
+/** Only the widget can see window handles. This window is in front now, so its handle is the front one. */
+function reportFocus() {
+  if (vscode.window.state.focused) write({ type: 'focused', process: process.ppid });
+}
+
+/** Brings this window in front of other programs. */
+function focusWindow() {
+  if (!write({ type: 'raise', process: process.ppid, handle, name: vscode.workspace.name })) raiseSlowly();
+}
+
+function raiseSlowly() {
+  const { workspaceFile, workspaceFolders } = vscode.workspace;
+  const target = workspaceFile ? ['--file-uri', workspaceFile.toString()] : ['--folder-uri', workspaceFolders?.[0].uri.toString()];
+  if (!target[1]) return; // an empty window cannot be found this way
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(ELECTRON|VSCODE)_/.test(name)));
+  const args = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', raiseScript, process.execPath, ...userData, ...target];
+  spawn('powershell.exe', args, { env, stdio: 'ignore', windowsHide: true }).on('error', () => {});
+}
+
+function deactivate() {
+  stopped = true;
+  socket?.destroy();
+}
+
+function connected() {
+  if (socket) return true;
+  if (stopped) return false;
+  connecting ??= connect().finally(() => (connecting = undefined));
+  return connecting;
+}
+
+// Finds the running widget, or starts one. An extra copy started by another window exits by itself.
+async function connect() {
+  for (let attempt = 0; attempt < 40 && !stopped; attempt++) {
+    if (await open()) return true;
+    if (attempt === 0) {
+      spawn(widgetPath, { detached: true, stdio: 'ignore' }).on('error', (error) => {
+        vscode.window.showErrorMessage(`Agent Notifier could not start its widget: ${error.message}`);
+      }).unref();
+    }
+    await sleep(250);
+  }
+  return false;
+}
+
+async function open() {
+  let endpoint;
+  try {
+    endpoint = JSON.parse(await readFile(ENDPOINT, 'utf8'));
+  } catch {
+    return false;
+  }
+  if (isOlder(endpoint.version)) {
+    try {
+      process.kill(endpoint.process); // left from before an update
+    } catch {} // already gone
+    return false;
+  }
+  const attempt = net.connect(endpoint.port, '127.0.0.1');
+  const ok = await new Promise((resolve) => {
+    attempt.once('connect', () => resolve(true));
+    attempt.on('error', () => resolve(false));
+  });
+  if (!ok) return false;
+
+  socket = attempt;
+  attempt.on('close', () => {
+    socket = undefined;
+    receive({ type: 'closed' });
+    // The widget crashed or was replaced. After Quit, stay disconnected.
+    if (!stopped) setTimeout(connected, 1000);
+  });
+  createInterface({ input: attempt }).on('line', (line) => receive(JSON.parse(line))).on('error', () => {});
+  write({ type: 'hello', token: endpoint.token });
+  sendConfig();
+  reportFocus();
+  receive({ type: 'connected' }); // the host extension sends its open items again
+  return true;
+}
+
+function isOlder(running) {
+  return running !== version && running.localeCompare(version, 'en', { numeric: true }) < 0;
+}
+
+function receive(message) {
+  if (message.type === 'window') {
+    handle = message.handle;
+    return;
+  }
+  if (message.type === 'not raised') return raiseSlowly();
+  if (message.type === 'quit') stopped = true;
+  // Fails when the host extension is not installed in this window, which is fine.
+  vscode.commands.executeCommand('agentNotifier.host.receive', message).then(undefined, () => {});
+}
+
+function write(message) {
+  if (!socket) return false;
+  socket.write(JSON.stringify(message) + '\n');
+  return true;
+}
+
+function sendConfig() {
+  const { foldAfterSeconds, edge, foldTo } = vscode.workspace.getConfiguration('agentNotifier');
+  write({ type: 'config', foldAfterSeconds, edge, foldTo });
+}
+
+module.exports = { activate, deactivate };

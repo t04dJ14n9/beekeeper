@@ -1,0 +1,304 @@
+const { invoke } = window.__TAURI__.core;
+const { listen } = window.__TAURI__.event;
+
+const TAB_HEIGHT = 36;
+const config = { foldAfterSeconds: 10, edge: 'right', foldTo: 'both' };
+const cards = new Map(); // key -> { message, element }
+const seen = new Set(); // every VS Code window reports the same events
+const reports = new Map(); // connection -> { host, sessions }, every live session there
+const panel = document.getElementById('panel');
+const content = document.getElementById('content');
+const list = document.getElementById('queue');
+const sessionList = document.getElementById('sessions');
+const tab = document.getElementById('tab');
+let localHost; // this PC, once its own reporter has connected
+let expanded = false; // opened by the user, so list every session too
+const viewing = new Map(); // VS Code window's connection -> the session on screen there
+let folded = false;
+let timer;
+let movedAt = 0;
+let layout;
+
+const keyOf = ({ host, id }) => JSON.stringify([host, id]);
+const sessionOf = ({ host, sessionId }) => JSON.stringify([host, sessionId]);
+const onScreen = (message) => [...viewing.values()].includes(sessionOf(message));
+
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+
+function receive(message) {
+  if (message.type === 'config') {
+    for (const name of Object.keys(config)) config[name] = message[name] ?? config[name];
+    startCountdown();
+    update();
+    return;
+  }
+  if (message.type === 'viewing' || message.type === 'disconnected') {
+    if (message.type === 'disconnected') reports.delete(message.connection);
+    look(message);
+    return;
+  }
+  if (message.type === 'sessions') {
+    reports.set(message.connection, message);
+    if (expanded) update();
+    return;
+  }
+  if (message.type === 'open') {
+    for (const [key, { message: { host, id } }] of cards) if (host === message.host && !message.ids.includes(id)) remove(key);
+    return;
+  }
+  if (message.type === 'local') {
+    localHost = message.host;
+    return;
+  }
+  const key = keyOf(message);
+  if (message.type === 'withdraw') {
+    seen.add(key); // a slower window may still report the question
+    remove(key);
+    return;
+  }
+  const build = { finished, question, permission }[message.type];
+  if (!build || seen.has(key)) return;
+  seen.add(key);
+  if (message.type === 'finished') {
+    if (onScreen(message)) return;
+    // Only the latest result of a session is worth keeping.
+    for (const [oldKey, { message: old }] of cards) {
+      if (old.type === 'finished' && old.host === message.host && old.sessionId === message.sessionId) remove(oldKey);
+    }
+  }
+  const element = card(key, message, build(key, message));
+  // The queue: whatever blocks an agent first, then finished sessions, oldest first.
+  const firstFinished = [...cards.values()].find((c) => c.message.type === 'finished');
+  list.insertBefore(element, message.type === 'finished' ? null : (firstFinished?.element ?? null));
+  cards.set(key, { message, element });
+  if (onScreen(message)) update();
+  else open().then(() => element.scrollIntoView({ block: 'nearest' }));
+}
+
+// Seeing a session takes its result out of the queue. Its question only hides, until you look away.
+function look({ type, connection, host, sessionId }) {
+  const hidden = [...cards.values()].filter(({ message }) => onScreen(message));
+  if (type === 'viewing' && sessionId) viewing.set(connection, sessionOf({ host, sessionId }));
+  else viewing.delete(connection);
+  for (const [key, { message }] of cards) {
+    if (message.type === 'finished' && onScreen(message)) reply(key, { type: 'dismiss' }); // seen
+  }
+  if (hidden.some(({ message }) => !onScreen(message))) open();
+  else update();
+}
+
+function card(key, message, content) {
+  const waiting = message.type !== 'finished';
+  const close = el('button', { className: 'close', textContent: '×', title: 'Dismiss' });
+  close.onclick = () => reply(key, { type: 'dismiss' });
+  return el('article', { className: waiting ? 'card waiting' : 'card' },
+    el('div', { className: 'top' },
+      el('span', { className: waiting ? 'dot waiting' : 'dot' }),
+      el('span', { className: 'title', textContent: message.title }),
+      el('span', { className: 'from', textContent: from(message) }),
+      close),
+    ...content);
+}
+
+const from = ({ agent, project, host }) => `${agent === 'codex' ? 'Codex · ' : ''}${project} · ${host}`;
+
+function openButton(key, keep) {
+  const button = el('button', { textContent: 'Open' });
+  button.onclick = () => {
+    openInApp(cards.get(key).message);
+    reply(key, { type: 'reveal' }, keep);
+  };
+  return button;
+}
+
+// No VS Code window can show a thread of the Codex desktop app.
+function openInApp({ host, sessionId }) {
+  const session = [...reports.values()].filter((r) => r.host === host).flatMap((r) => r.sessions).find((s) => s.sessionId === sessionId);
+  if (session?.app === 'desktop') invoke('open_codex_thread', { id: sessionId });
+}
+
+function finished(key, message) {
+  return [
+    el('p', { className: 'text', textContent: message.text }),
+    el('div', { className: 'actions' }, openButton(key, false)),
+  ];
+}
+
+function permission(key, message) {
+  const allow = el('button', { className: 'primary', textContent: 'Allow' });
+  const deny = el('button', { textContent: 'Deny' });
+  allow.onclick = () => reply(key, { type: 'decision', allow: true });
+  deny.onclick = () => reply(key, { type: 'decision', allow: false });
+  return [
+    el('p', { className: 'text', textContent: `Allow ${message.tool}?` }),
+    el('p', { className: 'text code', textContent: message.detail }),
+    el('div', { className: 'actions' }, ...(message.openOnly ? [] : [allow, deny]), openButton(key, true)),
+  ];
+}
+
+function question(key, message) {
+  const submit = el('button', { className: 'primary', textContent: 'Submit', disabled: true });
+  const fields = message.questions.map((q, index) => {
+    const inputs = q.options.map((option) =>
+      el('input', { type: q.multiSelect ? 'checkbox' : 'radio', name: `${key}-${index}`, value: option.label }));
+    const labels = q.options.map((option, i) =>
+      el('label', {}, inputs[i],
+        el('span', {}, option.label, el('small', { textContent: option.description ?? '' }))));
+    const node = el('fieldset', {}, el('legend', { textContent: q.question }), ...labels);
+    return { node, question: q.question, chosen: () => inputs.filter((i) => i.checked).map((i) => i.value) };
+  });
+  const form = el('form', {}, ...fields.map((f) => f.node),
+    el('div', { className: 'actions' }, submit, openButton(key, true)));
+  form.querySelectorAll('.actions button:not(.primary)').forEach((button) => (button.type = 'button'));
+  form.onchange = () => (submit.disabled = fields.some((f) => f.chosen().length === 0));
+  form.onsubmit = (event) => {
+    event.preventDefault();
+    reply(key, {
+      type: 'answer',
+      answers: Object.fromEntries(fields.map((f) => [f.question, f.chosen().join(', ')])),
+    });
+  };
+  return [form];
+}
+
+async function reply(key, message, keep = false) {
+  const { message: { host, id, sessionId }, element } = cards.get(key);
+  const delivered = await invoke('send', { message: { ...message, host, id, sessionId } });
+  if (!delivered && message.type !== 'dismiss') {
+    element.querySelector('.error')?.remove();
+    element.append(el('p', { className: 'error', textContent: 'VS Code is not connected. Answer in the terminal.' }));
+    update();
+  } else if (!keep) {
+    remove(key);
+  }
+}
+
+function remove(key) {
+  cards.get(key)?.element.remove();
+  if (!cards.delete(key)) return;
+  if (!folded) startCountdown(); // the window may have shrunk away from the pointer
+  update();
+}
+
+function open() {
+  folded = false;
+  startCountdown();
+  return update();
+}
+
+function fold() {
+  folded = true;
+  expanded = false;
+  update();
+}
+
+function startCountdown() {
+  clearTimeout(timer);
+  timer = setTimeout(fold, config.foldAfterSeconds * 1000);
+}
+
+function showEverything() {
+  expanded = true;
+  open();
+}
+
+function listSessions() {
+  const all = new Map([...reports.values()].flatMap(({ host, sessions }) => sessions.map((s) => [sessionOf({ host, ...s }), { host, ...s }])));
+  const ranks = { waiting: 0, busy: 1 };
+  const rank = ({ status }) => ranks[status] ?? 2;
+  const rows = [...all.values()].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name)).map((session) => {
+    const row = el('button', { className: 'session', title: session.status ?? '' },
+      el('span', { className: `dot ${session.status in ranks ? session.status : ''}` }),
+      el('span', { className: 'name', textContent: session.name }),
+      el('span', { className: 'from', textContent: from(session) }));
+    row.onclick = () => {
+      openInApp(session);
+      invoke('send', { message: { type: 'reveal', host: session.host, sessionId: session.sessionId } });
+      fold();
+    };
+    return row;
+  });
+  sessionList.replaceChildren(...(rows.length ? rows : [el('div', { className: 'empty', textContent: 'No sessions running' })]));
+}
+
+function update() {
+  for (const { message, element } of cards.values()) element.hidden = onScreen(message);
+  const queue = [...cards.values()].filter(({ message }) => !onScreen(message));
+  const count = queue.length;
+  const waiting = queue.filter(({ message }) => message.type !== 'finished').length;
+
+  tab.hidden = !folded;
+  panel.hidden = folded;
+  sessionList.hidden = !expanded;
+  if (expanded) listSessions();
+  tab.textContent = count;
+  tab.classList.toggle('waiting', waiting > 0);
+  tab.classList.toggle('left', config.edge === 'left');
+  const hide = folded ? count === 0 || config.foldTo === 'tray' : count === 0 && !expanded;
+  const height = folded ? TAB_HEIGHT : content.offsetHeight + 2; // and the panel's border
+  const placed = hide ? invoke('hide') : invoke('show', { tab: folded, height, left: config.edge === 'left' });
+  const now = JSON.stringify([hide, height, queue.map(({ message }) => keyOf(message))]);
+  if (now !== layout) movedAt = performance.now();
+  layout = now;
+
+  invoke('set_tray', {
+    visible: config.foldTo !== 'edge',
+    ...drawIcon(count, waiting > 0),
+    tooltip: `Agent Notifier: ${waiting} waiting, ${count - waiting} finished`,
+  });
+  return placed;
+}
+
+function drawIcon(count, waiting) {
+  const size = 32;
+  const context = Object.assign(document.createElement('canvas'), { width: size, height: size }).getContext('2d');
+  context.fillStyle = waiting ? '#d9480f' : count ? '#404040' : '#808080';
+  context.beginPath();
+  context.arc(size / 2, size / 2, size / 2, 0, 2 * Math.PI);
+  context.fill();
+  if (count) {
+    context.fillStyle = '#fff';
+    context.font = `600 ${count > 9 ? 18 : 24}px "Segoe UI"`;
+    context.textAlign = 'center';
+    context.textBaseline = 'middle';
+    context.fillText(count, size / 2, size / 2 + 1);
+  }
+  return { rgba: [...context.getImageData(0, 0, size, size).data], size };
+}
+
+// Pointing at the cards stops the countdown. Leaving starts it again from the beginning.
+document.addEventListener('mousemove', () => clearTimeout(timer));
+document.documentElement.addEventListener('mouseleave', () => folded || startCountdown());
+tab.onclick = showEverything;
+document.getElementById('hide').onclick = () => {
+  clearTimeout(timer);
+  fold();
+};
+
+// VS Code windows report what they show. A plain terminal can't, but Claude puts the session's name in its title.
+setInterval(async () => {
+  if (!localHost) return;
+  const title = await invoke('foreground_title');
+  const session = [...reports.values()].filter(({ host }) => host === localHost).flatMap(({ sessions }) => sessions)
+    .find(({ name }) => title.endsWith(` ${name}`) && title.length <= name.length + 3);
+  const next = session && sessionOf({ host: localHost, ...session });
+  if (viewing.get('foreground') !== next) look({ type: 'viewing', connection: 'foreground', host: localHost, sessionId: session?.sessionId });
+}, 1000);
+
+
+// Cards move when one arrives or leaves. Don't let Allow slide under a click meant for something else.
+panel.addEventListener('click', (event) => {
+  if (event.target.closest('button:not(#hide)') && performance.now() - movedAt < 500) {
+    event.preventDefault();
+    event.stopPropagation();
+  }
+}, true);
+
+await listen('message', ({ payload }) => receive(payload));
+await listen('open', showEverything);
+update();
+await invoke('ready');

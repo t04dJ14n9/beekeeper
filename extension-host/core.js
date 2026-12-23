@@ -1,0 +1,201 @@
+// Watches this machine's Claude and Codex sessions and the files its hooks write. Used by the host extension and by
+// standalone.js. Several copies may run at once: the widget ignores repeats.
+const { execFile } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { promisify } = require('node:util');
+
+const HOST = os.hostname();
+const BASE = path.join(os.homedir(), '.agent-notifier');
+const ITEMS = path.join(BASE, 'items'); // <id>.json from a hook, <id>.answer for it
+const PROMPTED = path.join(BASE, 'prompted'); // <session id>, touched when the user sends a prompt
+const LISTENERS = path.join(BASE, 'listeners'); // <pid> of each reporter with a connected widget
+const CODEX = path.join(BASE, 'codex'); // <session id>.json, kept by the hook
+const SESSIONS = path.join(process.env.CLAUDE_CONFIG_DIR ?? path.join(os.homedir(), '.claude'), 'sessions');
+const DAY = 24 * 60 * 60 * 1000;
+
+function prepare() {
+  for (const dir of [BASE, ITEMS, PROMPTED, LISTENERS, CODEX]) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+}
+
+function writeAtomically(file, value) {
+  const temporary = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(temporary, JSON.stringify(value), { mode: 0o600 });
+  fs.renameSync(temporary, file);
+}
+
+function readJson(file) {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    return undefined; // removed or being written
+  }
+}
+
+function list(dir) {
+  try {
+    return fs.readdirSync(dir);
+  } catch {
+    return [];
+  }
+}
+
+function alive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === 'EPERM';
+  }
+}
+
+/** Every process with its parent and name. */
+async function processes() {
+  const windows = process.platform === 'win32';
+  const script = 'Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, Name | % { "$($_.ProcessId) $($_.ParentProcessId) $($_.Name)" }';
+  const { stdout } = await promisify(execFile)(
+    windows ? 'powershell.exe' : 'ps',
+    windows ? ['-NoProfile', '-Command', script] : ['-eo', 'pid=,ppid=,comm='],
+    { windowsHide: true, maxBuffer: 1 << 24 },
+  );
+  return new Map(stdout.trim().split(/\r?\n/).map((line) => {
+    const [pid, parent, ...name] = line.trim().split(/\s+/);
+    return [Number(pid), { parent: Number(parent), name: name.join(' ') }];
+  }));
+}
+
+/** A process, its parent, and so on up. */
+function climb(pid, table) {
+  const chain = [];
+  for (let next = pid; next && !chain.includes(next); next = table.get(next)?.parent) chain.push(next);
+  return chain;
+}
+
+function readSessions() {
+  return [...claudeSessions(), ...codexSessions()];
+}
+
+function codexSessions() {
+  const waiting = readItems().filter((item) => item.type === 'permission').map((item) => item.sessionId);
+  const sessions = [];
+  for (const name of list(CODEX).filter((n) => n.endsWith('.json'))) {
+    const file = path.join(CODEX, name);
+    const session = readJson(file);
+    if (!session) continue;
+    if (alive(session.pid)) sessions.push(waiting.includes(session.sessionId) ? { ...session, status: 'waiting' } : session);
+    else fs.rmSync(file, { force: true });
+  }
+  return sessions;
+}
+
+/** Claude's own record of its running sessions. Undocumented. */
+function claudeSessions() {
+  return list(SESSIONS)
+    .filter((name) => /^\d+\.json$/.test(name) && alive(Number(name.slice(0, -5))))
+    .map((name) => readJson(path.join(SESSIONS, name)))
+    .filter((session) => session?.sessionId && session.kind === 'interactive');
+}
+
+function readItems() {
+  const items = [];
+  for (const name of list(ITEMS).filter((n) => n.endsWith('.json'))) {
+    const item = readJson(path.join(ITEMS, name));
+    if (!item) continue;
+    // Codex writes to its transcript again once a prompt of its own has been answered.
+    const answered = item.transcript && fileSize(item.transcript) !== item.size;
+    const stale = answered || (item.hookPid ? !alive(item.hookPid) : Date.now() - item.time > DAY);
+    if (stale) removeItem(item.id);
+    else items.push(item);
+  }
+  return items.sort((a, b) => a.time - b.time);
+}
+
+function fileSize(file) {
+  return fs.statSync(file, { throwIfNoEntry: false })?.size;
+}
+
+function removeItem(id) {
+  for (const end of ['json', 'answer']) fs.rmSync(path.join(ITEMS, `${id}.${end}`), { force: true });
+}
+
+function removeFinished(sessionId) {
+  for (const item of readItems()) if (item.type === 'finished' && item.sessionId === sessionId) removeItem(item.id);
+}
+
+/** Codex shows its own prompt only after the hook ends, so end it when the user gets there. */
+function letCodexAsk(shouldEnd) {
+  for (const item of readItems()) {
+    if (item.held && shouldEnd(item)) writeAtomically(path.join(ITEMS, `${item.id}.answer`), { type: 'seen' });
+  }
+}
+
+function promptedAt(sessionId) {
+  return fs.statSync(path.join(PROMPTED, sessionId), { throwIfNoEntry: false })?.mtimeMs ?? 0;
+}
+
+/** Reports changes with `send(message)`, which resolves to whether the widget got the message. */
+class Reporter {
+  constructor(send) {
+    this.listener = path.join(LISTENERS, String(process.pid));
+    this.send = async (message) => {
+      const ok = await send(message);
+      if (ok && !fs.existsSync(this.listener)) fs.writeFileSync(this.listener, ''); // tells hooks it is worth waiting
+      return ok;
+    };
+    prepare();
+    this.reset();
+  }
+
+  /** Forgets what the widget knows, so that everything is sent again. */
+  reset() {
+    this.sent = new Set();
+    this.sentSessions = undefined;
+    this.sentOpen = false;
+  }
+
+  async tick() {
+    if (this.ticking) return;
+    this.ticking = true;
+    try {
+      const items = readItems();
+      // Cards from an earlier connection may have been settled since.
+      this.sentOpen ||= await this.send({ type: 'open', host: HOST, ids: items.map((item) => item.id) });
+      for (const item of items) {
+        const { hookPid, time, transcript, size, ...message } = item;
+        if (!this.sent.has(item.id) && (await this.send(message))) this.sent.add(item.id);
+      }
+      for (const id of this.sent) {
+        if (!items.some((item) => item.id === id) && (await this.send({ type: 'withdraw', host: HOST, id }))) this.sent.delete(id);
+      }
+      const sessions = readSessions().map((s) => ({
+        sessionId: s.sessionId, name: s.name ?? path.basename(s.cwd), project: path.basename(s.cwd), status: s.status, agent: s.agent, app: s.app,
+      }));
+      const text = JSON.stringify(sessions);
+      if (text !== this.sentSessions && (await this.send({ type: 'sessions', host: HOST, sessions }))) this.sentSessions = text;
+    } finally {
+      this.ticking = false;
+    }
+  }
+
+  receive(message) {
+    if (message.type === 'connected') this.reset();
+    else if (message.type === 'quit' || message.type === 'closed') this.close();
+    if (message.host !== HOST) return;
+    if (message.type === 'reveal') removeFinished(message.sessionId);
+    if (!message.id) return;
+    const item = readJson(path.join(ITEMS, `${path.basename(message.id)}.json`));
+    if (!item) return;
+    if (item.type === 'finished' || (item.openOnly && message.type === 'dismiss')) removeItem(item.id);
+    else if (item.held || message.type === 'answer' || message.type === 'decision') writeAtomically(path.join(ITEMS, `${item.id}.answer`), message);
+  }
+
+  close() {
+    fs.rmSync(this.listener, { force: true });
+  }
+}
+
+module.exports = {
+  BASE, CODEX, HOST, ITEMS, LISTENERS, PROMPTED, Reporter,
+  alive, climb, fileSize, letCodexAsk, list, prepare, processes, promptedAt, readItems, readJson, readSessions, removeFinished, removeItem, writeAtomically,
+};
