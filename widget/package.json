@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "tauri build --no-bundle",
+    "build": "npm --prefix .. run build && tauri build --no-bundle",
     "send": "node scripts/send.mjs"
   },
   "devDependencies": {

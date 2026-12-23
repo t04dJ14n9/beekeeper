@@ -23,15 +23,15 @@ graph LR
   R <-->|VS Code commands| U
 ```
 
-- **`extension-host/hook.js`:** Claude runs it for `Stop`, `UserPromptSubmit`, `SessionEnd` and `PermissionRequest`. It writes an item file. For a permission request it then waits for an answer file, or for the session to stop waiting. On the PC it starts the widget when nothing else has.
-- **`extension-host/core.js`:** the reporter. It watches the item files and Claude's session files, and sends changes. It runs in the host extension, and in `standalone.js` for the PC. Several copies can run at once.
-- **`extension-host/extension.js`** (`extensionKind: ["workspace"]`): the reporter, plus what only VS Code knows: which session is on screen, and how to open one.
+- **`extension-host/src/hook.ts`:** Claude runs it for `Stop`, `UserPromptSubmit`, `SessionEnd` and `PermissionRequest`. It writes an item file. For a permission request it then waits for an answer file, or for the session to stop waiting. On the PC it starts the widget when nothing else has.
+- **`extension-host/src/core.ts`:** the reporter. It watches the item files and Claude's session files, and sends changes. It runs in the host extension, and in `standalone.js` for the PC. Several copies can run at once.
+- **`extension-host/src/extension.ts`** (`extensionKind: ["workspace"]`): the reporter, plus what only VS Code knows: which session is on screen, and how to open one.
 - **`extension-local/`** (`extensionKind: ["ui"]`): starts one widget for all windows, relays messages and raises its window. VS Code routes `executeCommand` between the two sides, so no extra SSH tunnel is needed.
 - **`widget/`:** a Tauri 2 app shipped inside the local extension. The page holds all state. Rust handles the window, tray and socket.
 
 ### Messages
 
-One JSON object per line between the local extension and the widget:
+`messages.d.ts` holds the types. One JSON object per line between the local extension and the widget:
 
 ```jsonc
 // to the widget

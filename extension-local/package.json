@@ -2,7 +2,7 @@
   "name": "beekeeper",
   "displayName": "Beekeeper: Notifier for Agent Swarms",
   "description": "See and answer all your Claude Code, Codex and Cursor CLI sessions in one small Windows widget.",
-  "version": "0.5.2",
+  "version": "0.6.0",
   "publisher": "t04dj14n9",
   "license": "MIT",
   "icon": "icon.png",
@@ -12,7 +12,7 @@
   "engines": { "vscode": "^1.100.0" },
   "os": ["win32"],
   "extensionKind": ["ui"],
-  "main": "extension.js",
+  "main": "out/extension.js",
   "activationEvents": ["onStartupFinished", "onCommand:beekeeper.send"],
   "contributes": {
     "commands": [
@@ -38,6 +38,6 @@
     }
   },
   "scripts": {
-    "package": "node scripts/copy-widget.mjs && npx --yes @vscode/vsce package --target win32-x64"
+    "package": "npm --prefix .. run build && node scripts/copy-widget.mjs && npx --yes @vscode/vsce package --target win32-x64"
   }
 }

@@ -1,12 +1,13 @@
 // Started by the widget: reports this PC's sessions, so that plain terminals work without VS Code.
 // Usage: node standalone.js <port>, with the token in AGENT_NOTIFIER_TOKEN.
-const net = require('node:net');
-const { createInterface } = require('node:readline');
-const { HOST, Reporter, readItems, readSessions } = require('./core.js');
+import net from 'node:net';
+import { createInterface } from 'node:readline';
+import type { HostMessage, ToWidget } from '../../messages';
+import { HOST, Reporter, readItems, readSessions } from './core';
 
 const socket = net.connect(Number(process.argv[2]), '127.0.0.1');
-const write = (message) => socket.write(JSON.stringify(message) + '\n') || true;
-const reporter = new Reporter(async (message) => write(message));
+const write = (message: ToWidget) => socket.write(JSON.stringify(message) + '\n') || true;
+const reporter = new Reporter(async (message: HostMessage) => write(message));
 const stop = () => {
   reporter.close();
   process.exit();

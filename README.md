@@ -120,9 +120,9 @@ Sessions started before the hooks were added appear in the list but send no card
 With Node.js and the [Windows tools](docs/DESIGN.md#set-up-windows) installed:
 
 ```sh
+npm install
 cd widget && npm install && npm run build
 cd ../extension-local && npm run package
-cd ../extension-host && npm run package
 ```
 
 To try the widget with made-up events, start `widget/src-tauri/target/release/agent-notifier-widget.exe` and run `npm run send` in `widget/` within 15 seconds. It exits 15 seconds after its last connection closes.

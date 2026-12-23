@@ -1,9 +1,13 @@
 // Puts the hooks in place, for the host extension and for the standalone widget.
 // Usage by the widget: node install.js check|add <path of the widget>
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
-const core = require('./core.js');
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import * as core from './core';
+
+type Events = Record<string, number> | string[]; // with seconds, or for Cursor only names
+interface Hook { type?: string; command: string; timeout?: number; statusMessage?: string }
+interface Group { hooks?: Hook[] }
 
 const CLAUDE_EVENTS = { Stop: 10, UserPromptSubmit: 10, SessionEnd: 10, PermissionRequest: 86400 }; // seconds
 const CODEX_EVENTS = { ...CLAUDE_EVENTS, SessionStart: 10, SessionEnd: 3, Interrupt: 3 }; // 3 is the most Codex allows for these two
@@ -12,7 +16,7 @@ const CURSOR_EVENTS = ['sessionStart', 'beforeSubmitPrompt', 'afterAgentResponse
 const windows = process.platform === 'win32';
 
 /** What the hooks run. Its path never changes, while VS Code's own Node.js moves with every update. */
-function writeLauncher() {
+export function writeLauncher(): void {
   const node = process.execPath;
   if (windows) {
     // An installed Node.js comes first here, since a waiting hook would keep Code.exe in use during an update.
@@ -38,15 +42,15 @@ ELECTRON_RUN_AS_NODE=1 exec "$node" "\${0%/*}/hook.js" "$@"
 }
 
 /** Forward slashes work in Git Bash, cmd and PowerShell alike. PowerShell cannot run a quoted path. */
-function hookCommand(argument) {
+function hookCommand(argument: string): string {
   const command = path.join(core.BASE, windows ? 'hook.cmd' : 'hook').replaceAll('\\', '/');
   return (windows && !command.includes(' ') ? command : `"${command}"`) + argument;
 }
 
 /** The settings files of the agents on this machine, with the events and the argument for each. */
-function hookFiles() {
+export function hookFiles(): [file: string, events: Events, argument: string][] {
   const home = os.homedir();
-  const files = [[path.join(process.env.CLAUDE_CONFIG_DIR ?? path.join(home, '.claude'), 'settings.json'), CLAUDE_EVENTS, '']];
+  const files: [string, Events, string][] = [[path.join(process.env.CLAUDE_CONFIG_DIR ?? path.join(home, '.claude'), 'settings.json'), CLAUDE_EVENTS, '']];
   const codexHome = process.env.CODEX_HOME ?? path.join(home, '.codex');
   if (fs.existsSync(codexHome)) files.push([path.join(codexHome, 'hooks.json'), CODEX_EVENTS, ' codex']);
   const cursorHome = path.join(home, '.cursor');
@@ -54,22 +58,22 @@ function hookFiles() {
   return files;
 }
 
-function addHooks(file, events, argument) {
+function addHooks(file: string, events: Events, argument: string): void {
   const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '{}';
   const settings = JSON.parse(text); // if this fails, the caller shows the error and this file is not written
   settings.hooks ??= {};
   if (events === CURSOR_EVENTS) settings.version ??= 1;
   const command = hookCommand(argument);
-  const isOurs = (hook) => /[\\/]\.agent-notifier[\\/]hook\b/.test(hook.command); // also as added by earlier versions
-  if (events === CURSOR_EVENTS) { // no groups, unlike the other two
+  const isOurs = (hook: Hook) => /[\\/]\.agent-notifier[\\/]hook\b/.test(hook.command); // also as added by earlier versions
+  if (Array.isArray(events)) { // Cursor: no groups, unlike the other two
     for (const event of events) {
-      const hooks = (settings.hooks[event] ??= []);
+      const hooks: Hook[] = (settings.hooks[event] ??= []);
       if (!hooks.some(isOurs)) hooks.push({ command, timeout: 10 });
     }
   } else for (const [event, timeout] of Object.entries(events)) {
-    const groups = (settings.hooks[event] ??= []);
+    const groups: Group[] = (settings.hooks[event] ??= []);
     if (groups.some((group) => group.hooks?.some(isOurs))) continue;
-    const hook = { type: 'command', command, timeout };
+    const hook: Hook = { type: 'command', command, timeout };
     // Codex shows this instead of its own prompt while the hook waits.
     if (argument && event === 'PermissionRequest') hook.statusMessage = 'Waiting for Beekeeper. Dismiss its card to answer here';
     groups.push({ hooks: [hook] });
@@ -80,7 +84,7 @@ function addHooks(file, events, argument) {
 }
 
 /** What to tell the user afterwards. */
-function addAllHooks() {
+export function addAllHooks(): string {
   const files = hookFiles();
   for (const file of files) addHooks(...file);
   return `Hooks added. Sessions you start from now on will use them.${files.some(([, events]) => events === CODEX_EVENTS) ? ' Codex asks you to review them first.' : ''}`;
@@ -95,5 +99,3 @@ if (require.main === module) {
   // Prints the files that have no hook of ours yet.
   else for (const [file] of hookFiles()) if (!/\.agent-notifier[\\/]+hook\b/.test(fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '')) console.log(file);
 }
-
-module.exports = { addAllHooks, hookFiles, writeLauncher };

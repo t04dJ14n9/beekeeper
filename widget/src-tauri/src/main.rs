@@ -164,10 +164,10 @@ mod standalone {
     use tauri::menu::CheckMenuItem;
 
     const SCRIPTS: [(&str, &str); 4] = [
-        ("core.js", include_str!("../../../extension-host/core.js")),
-        ("hook.js", include_str!("../../../extension-host/hook.js")),
-        ("install.js", include_str!("../../../extension-host/install.js")),
-        ("standalone.js", include_str!("../../../extension-host/standalone.js")),
+        ("core.js", include_str!("../../../extension-host/out/core.js")),
+        ("hook.js", include_str!("../../../extension-host/out/hook.js")),
+        ("install.js", include_str!("../../../extension-host/out/install.js")),
+        ("standalone.js", include_str!("../../../extension-host/out/standalone.js")),
     ];
     const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
     const NAME: &str = "Beekeeper";

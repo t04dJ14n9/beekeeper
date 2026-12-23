@@ -1,24 +1,26 @@
 // Runs on the machine that holds the workspace: the SSH host, or the PC for a local window.
-const { execFile } = require('node:child_process');
-const fs = require('node:fs');
-const path = require('node:path');
-const { promisify } = require('node:util');
-const vscode = require('vscode');
-const core = require('./core.js');
-const { addAllHooks, hookFiles, writeLauncher } = require('./install.js');
+import { execFile } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import * as vscode from 'vscode';
+import type { ToHost } from '../../messages';
+import * as core from './core';
+import type { Session } from './core';
+import { addAllHooks, hookFiles, writeLauncher } from './install';
 
 const run = promisify(execFile);
-const parents = new Map(); // process -> itself and its parents, which never change
+const parents = new Map<number, Promise<number[]>>(); // process -> itself and its parents, which never change
 
-let reporter;
+let reporter: core.Reporter;
 let editorUsedAt = 0;
 let terminalUsedAt = 0;
-let viewing; // session id last reported, or null
+let viewing: string | null | undefined; // session id last reported, or null
 
-function activate(context) {
+export function activate(context: vscode.ExtensionContext): void {
   reporter = new core.Reporter(async (message) => {
     try {
-      return await vscode.commands.executeCommand('beekeeper.send', message);
+      return await vscode.commands.executeCommand<boolean>('beekeeper.send', message);
     } catch {
       return false; // the local extension is not installed or not ready
     }
@@ -28,7 +30,7 @@ function activate(context) {
   writeLauncher();
 
   const timer = setInterval(update, 500);
-  const inEditor = (event) => {
+  const inEditor = (event: vscode.TextEditorSelectionChangeEvent) => {
     if (event.kind !== vscode.TextEditorSelectionChangeKind.Command) editorUsedAt = Date.now();
   };
   context.subscriptions.push(
@@ -42,11 +44,11 @@ function activate(context) {
   );
 }
 
-function deactivate() {
+export function deactivate(): void {
   reporter?.close();
 }
 
-async function update() {
+async function update(): Promise<void> {
   await reporter.tick();
   const now = (await sessionOnScreen()) ?? null;
   if (now) core.removeFinished(now);
@@ -56,27 +58,27 @@ async function update() {
 }
 
 /** The Codex panel may show any of its threads, so being in its window is enough to stop holding their prompts. */
-async function letCodexAsk(onScreen) {
+async function letCodexAsk(onScreen: string | null): Promise<void> {
   if (!vscode.window.state.focused) return;
   const here = [onScreen];
   for (const s of core.readSessions()) if (s.app === 'vscode' && (await parentsOf(s.pid)).includes(process.pid)) here.push(s.sessionId);
   core.letCodexAsk((item) => here.includes(item.sessionId));
 }
 
-function receive(message) {
+function receive(message: ToHost): Promise<unknown> | undefined {
   if (message.type === 'connected') viewing = undefined;
   reporter.receive(message);
   if (message.type === 'reveal' && message.host === core.HOST) return reveal(message.sessionId);
 }
 
 /** The session the user is looking at in this window. Unsure means none: an extra card beats a missed one. */
-async function sessionOnScreen() {
+async function sessionOnScreen(): Promise<string | undefined> {
   if (!vscode.window.state.focused) return undefined;
   const sessions = core.readSessions();
 
   const input = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
   if (input instanceof vscode.TabInputWebview && /claude/i.test(input.viewType)) {
-    const chats = [];
+    const chats: Session[] = [];
     for (const s of sessions) if (s.entrypoint === 'claude-vscode' && (await parentsOf(s.pid)).includes(process.pid)) chats.push(s);
     return chats.length === 1 ? chats[0].sessionId : undefined;
   }
@@ -95,19 +97,19 @@ async function sessionOnScreen() {
 }
 
 /** VS Code never answers for a restored terminal whose process is gone. */
-const shellOf = (terminal) => Promise.race([terminal.processId, new Promise((resolve) => setTimeout(resolve, 1000))]);
+const shellOf = (terminal: vscode.Terminal) => Promise.race([terminal.processId, new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 1000))]);
 
-async function sessionIn(terminal, sessions) {
+async function sessionIn(terminal: vscode.Terminal, sessions: Session[]): Promise<Session | undefined> {
   const shell = await shellOf(terminal);
   if (!shell) return undefined;
   const client = (await tmuxClients()).find((c) => c.parents.includes(shell));
   const root = client ? client.panePid : shell;
-  const found = [];
+  const found: Session[] = [];
   for (const session of sessions) if ((await parentsOf(session.pid)).includes(root)) found.push(session);
   return found.sort((a, b) => b.updatedAt - a.updatedAt)[0]; // one may be suspended behind another
 }
 
-async function reveal(sessionId) {
+async function reveal(sessionId: string): Promise<unknown> {
   const session = core.readSessions().find((s) => s.sessionId === sessionId);
   if (!session) return;
   const chain = await parentsOf(session.pid);
@@ -125,10 +127,9 @@ async function reveal(sessionId) {
     await focusWindow();
     // Undocumented: the path the Codex extension gives a thread, both in its tabs and in links to its side panel.
     const threadPath = `/local/${sessionId}`;
-    const inTab = vscode.window.tabGroups.all.flatMap(({ tabs }) => tabs)
-      .find(({ input }) => input instanceof vscode.TabInputCustom && input.uri.scheme === 'openai-codex' && input.uri.path === threadPath);
-    if (inTab) {
-      await vscode.commands.executeCommand('vscode.openWith', inTab.input.uri, 'chatgpt.conversationEditor', inTab.group.viewColumn);
+    for (const { input, group } of vscode.window.tabGroups.all.flatMap(({ tabs }) => tabs)) {
+      if (!(input instanceof vscode.TabInputCustom) || input.uri.scheme !== 'openai-codex' || input.uri.path !== threadPath) continue;
+      await vscode.commands.executeCommand('vscode.openWith', input.uri, 'chatgpt.conversationEditor', group.viewColumn);
       return;
     }
     // VS Code hands a link to its active window, so wait until that is this one.
@@ -138,9 +139,12 @@ async function reveal(sessionId) {
   }
   if (session.app === 'desktop') return; // the widget opens it
   const terminals = vscode.window.terminals.map((terminal) => ({ terminal, shell: shellOf(terminal) }));
-  const show = async (shells) => {
+  const show = async (shells: number[]) => {
     // Take the first match: a restored terminal may never tell its process.
-    const matches = terminals.map(async ({ terminal, shell }) => (shells.includes(await shell) ? terminal : Promise.reject()));
+    const matches = terminals.map(async ({ terminal, shell }) => {
+      const pid = await shell;
+      return pid && shells.includes(pid) ? terminal : Promise.reject();
+    });
     const terminal = await Promise.any(matches).catch(() => undefined);
     if (!terminal) return false;
     await focusWindow();
@@ -170,7 +174,7 @@ async function reveal(sessionId) {
 }
 
 /** Lets only one window act on a click. */
-function claim(sessionId) {
+function claim(sessionId: string): boolean {
   const file = path.join(core.BASE, `claim-${path.basename(sessionId)}`);
   try {
     fs.writeFileSync(file, '', { flag: 'wx' });
@@ -184,11 +188,11 @@ function claim(sessionId) {
 const focusWindow = () => vscode.commands.executeCommand('beekeeper.focusWindow').then(undefined, () => {});
 
 /** Each output line, split at spaces. The last field may contain spaces, as session names can. */
-async function tmux(command, ...args) {
+async function tmux(command: string, ...args: string[]): Promise<string[][]> {
   if (process.platform === 'win32') return [];
   try {
     const { stdout } = await run('tmux', [command, ...args]);
-    const count = args.at(-1).split(' ').length;
+    const count = args.at(-1)!.split(' ').length;
     return stdout.trim().split('\n').filter(Boolean).map((line) => {
       const fields = line.split(' ');
       return [...fields.slice(0, count - 1), fields.slice(count - 1).join(' ')];
@@ -198,19 +202,19 @@ async function tmux(command, ...args) {
   }
 }
 
-async function tmuxClients() {
+async function tmuxClients(): Promise<{ panePid: number; session: string; parents: number[] }[]> {
   const clients = await tmux('list-clients', '-F', '#{client_pid} #{pane_pid} #{client_session}');
   return Promise.all(clients.map(async ([pid, panePid, session]) => (
     { panePid: Number(panePid), session, parents: await parentsOf(Number(pid)) }
   )));
 }
 
-async function parentsOf(pid) {
+async function parentsOf(pid: number): Promise<number[]> {
   if (!parents.has(pid)) parents.set(pid, core.processes().then((table) => core.climb(pid, table)));
-  return parents.get(pid);
+  return parents.get(pid)!;
 }
 
-async function installHooks() {
+async function installHooks(): Promise<void> {
   const answer = await vscode.window.showInformationMessage(
     `Add Beekeeper's hooks to ${hookFiles().map(([file]) => file).join(' and ')} on ${core.HOST}?`,
     { modal: true, detail: 'Your other hooks stay, and a backup is saved next to each file. If a tool such as chezmoi manages these files, add the hooks there instead.' },
@@ -219,5 +223,3 @@ async function installHooks() {
   if (!answer) return;
   vscode.window.showInformationMessage(addAllHooks());
 }
-
-module.exports = { activate, deactivate };

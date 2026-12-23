@@ -1,3 +1,5 @@
 .gitignore
 scripts/
 !bin/beekeeper-host.vsix
+src/
+tsconfig.json

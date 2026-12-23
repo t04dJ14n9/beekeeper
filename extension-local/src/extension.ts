@@ -1,31 +1,35 @@
 // Runs on the PC, in every VS Code window, local or remote. All windows share one widget.
-const { spawn } = require('node:child_process');
-const { mkdir, readFile, writeFile } = require('node:fs/promises');
-const net = require('node:net');
-const os = require('node:os');
-const path = require('node:path');
-const { createInterface } = require('node:readline');
-const vscode = require('vscode');
+import { spawn } from 'node:child_process';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { createInterface } from 'node:readline';
+import * as vscode from 'vscode';
 
-const ENDPOINT = path.join(process.env.LOCALAPPDATA, 'agent-notifier', 'endpoint.json');
+import type { FromWidget, ToHost, ToWidget } from '../../messages';
+
+interface HostHalf { activate(context: vscode.ExtensionContext): void; deactivate(): void }
+
+const ENDPOINT = path.join(process.env.LOCALAPPDATA!, 'agent-notifier', 'endpoint.json');
 const HOST = 't04dj14n9.beekeeper-host';
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-let version;
-let widgetPath;
-let hostPackage;
-let localHost; // the host half, in a local window
-let raiseScript;
-let userData; // --user-data-dir of this VS Code, if it is not the usual one
-let socket; // set while connected
-let handle; // this window's, from the widget
-let connecting; // the attempt in progress, if any
+let version: string;
+let widgetPath: string;
+let hostPackage: string;
+let localHost: HostHalf | undefined; // the host half, in a local window
+let raiseScript: string;
+let userData: string[]; // --user-data-dir of this VS Code, if it is not the usual one
+let socket: net.Socket | undefined; // set while connected
+let handle: number | undefined; // this window's, from the widget
+let connecting: Promise<boolean> | undefined; // the attempt in progress, if any
 let stopped = false; // the user quit the widget, or this window is closing
 
-function activate(context) {
+export function activate(context: vscode.ExtensionContext): void {
   // VS Code finds its running copy by the exact spelling of this folder, so restore the drive's capital letter.
   const folder = context.globalStorageUri.fsPath.split(/[\\/]User[\\/]/)[0].replace(/^[a-z]:/, (drive) => drive.toUpperCase());
-  const usual = path.join(process.env.APPDATA, path.basename(folder));
+  const usual = path.join(process.env.APPDATA!, path.basename(folder));
   userData = folder.toLowerCase() === usual.toLowerCase() ? [] : ['--user-data-dir', folder];
   raiseScript = context.asAbsolutePath('raise.ps1');
   version = context.extension.packageJSON.version;
@@ -33,7 +37,7 @@ function activate(context) {
   widgetPath = context.asAbsolutePath('bin/agent-notifier-widget.exe');
   context.subscriptions.push(
     // Called by the host extension. False means the widget did not get the message.
-    vscode.commands.registerCommand('beekeeper.send', async (message) => (await connected()) && write(message)),
+    vscode.commands.registerCommand('beekeeper.send', async (message: ToWidget) => (await connected()) && write(message)),
     vscode.commands.registerCommand('beekeeper.start', () => {
       stopped = false;
       return connected();
@@ -54,33 +58,34 @@ function activate(context) {
 }
 
 /** The half that runs next to the agents: inside this extension in a local window, on its own on a remote host. */
-async function startHost(context) {
+async function startHost(context: vscode.ExtensionContext): Promise<void> {
   if (!vscode.env.remoteName) {
     if (vscode.extensions.getExtension(HOST)) { // a separate extension here too, up to 0.5.1
       return vscode.commands.executeCommand('workbench.extensions.uninstallExtension', HOST);
     }
-    localHost = require('./bin/extension.js');
-    return localHost.activate(context);
+    const half: HostHalf = require(context.asAbsolutePath('bin/extension.js'));
+    localHost = half;
+    return half.activate(context);
   }
   const running = await hostVersion(20);
   if (!running) return offerSetup(context.globalState);
   if (running !== version) await installHost(); // starts with the next window
 }
 
-async function offerSetup(state) {
+async function offerSetup(state: vscode.Memento): Promise<void> {
   if (vscode.env.remoteName !== 'ssh-remote') return;
   const host = vscode.workspace.workspaceFolders?.[0].uri.authority; // unknown in an empty window
-  const declined = state.get('declinedHosts', []);
-  if (declined.includes(host)) return;
+  const declined = state.get<string[]>('declinedHosts', []);
+  if (host && declined.includes(host)) return;
   const answer = await vscode.window.showInformationMessage(
     'Set up Beekeeper on this SSH host? It installs its host part there, then asks before adding its hooks.',
     'Set Up', ...(host ? ['Not on This Host'] : []),
   );
-  if (answer === 'Not on This Host') state.update('declinedHosts', [...declined, host]);
+  if (host && answer === 'Not on This Host') state.update('declinedHosts', [...declined, host]);
   if (answer === 'Set Up') await addHooks();
 }
 
-async function addHooks() {
+async function addHooks(): Promise<void> {
   try {
     if (!(await hostVersion(1))) {
       await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'Installing Beekeeper on this host' }, async () => {
@@ -90,12 +95,12 @@ async function addHooks() {
     }
     await vscode.commands.executeCommand('beekeeper.installHooks');
   } catch (error) {
-    vscode.window.showErrorMessage(`Beekeeper could not finish the setup: ${error.message}`);
+    vscode.window.showErrorMessage(`Beekeeper could not finish the setup: ${(error as Error).message}`);
   }
 }
 
 /** VS Code puts it on the remote side of this window, where its `extensionKind` belongs. */
-async function installHost() {
+async function installHost(): Promise<void> {
   const install = vscode.commands.executeCommand('workbench.extensions.installExtension', vscode.Uri.file(hostPackage));
   // It can hang: the server reads the package through a client, and may pick a window that crashed.
   const tooLong = sleep(60_000).then(() => { throw new Error('VS Code did not install it within a minute. Restart the server with "Remote-SSH: Kill VS Code Server on Host...", then try again.'); });
@@ -103,7 +108,7 @@ async function installHost() {
 }
 
 /** The version of the host half in this window, after giving it some seconds to start. */
-async function hostVersion(seconds) {
+async function hostVersion(seconds: number): Promise<string | undefined> {
   for (const end = Date.now() + seconds * 1000; Date.now() < end;) {
     const commands = await vscode.commands.getCommands(true);
     if (commands.includes('beekeeper.host.version')) return vscode.commands.executeCommand('beekeeper.host.version');
@@ -114,31 +119,31 @@ async function hostVersion(seconds) {
 }
 
 /** Only the widget can see window handles. This window is in front now, so its handle is the front one. */
-function reportFocus() {
+function reportFocus(): void {
   if (vscode.window.state.focused) write({ type: 'focused', process: process.ppid });
 }
 
 /** Brings this window in front of other programs. */
-function focusWindow() {
+function focusWindow(): void {
   if (!write({ type: 'raise', process: process.ppid, handle, name: vscode.workspace.name })) raiseSlowly();
 }
 
-function raiseSlowly() {
+function raiseSlowly(): void {
   const { workspaceFile, workspaceFolders } = vscode.workspace;
-  const target = workspaceFile ? ['--file-uri', workspaceFile.toString()] : ['--folder-uri', workspaceFolders?.[0].uri.toString()];
+  const target = workspaceFile ? ['--file-uri', workspaceFile.toString()] : ['--folder-uri', workspaceFolders?.[0].uri.toString() ?? ''];
   if (!target[1]) return; // an empty window cannot be found this way
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(ELECTRON|VSCODE)_/.test(name)));
   const args = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', raiseScript, process.execPath, ...userData, ...target];
   spawn('powershell.exe', args, { env, stdio: 'ignore', windowsHide: true }).on('error', () => {});
 }
 
-function deactivate() {
+export function deactivate(): void {
   localHost?.deactivate();
   stopped = true;
   socket?.destroy();
 }
 
-function connected() {
+function connected(): boolean | Promise<boolean> {
   if (socket) return true;
   if (stopped) return false;
   connecting ??= connect().finally(() => (connecting = undefined));
@@ -146,7 +151,7 @@ function connected() {
 }
 
 // Finds the running widget, or starts one. An extra copy started by another window exits by itself.
-async function connect() {
+async function connect(): Promise<boolean> {
   for (let attempt = 0; attempt < 40 && !stopped; attempt++) {
     if (await open()) return true;
     if (attempt % 8 === 0) { // again every 2 seconds: the first one exits if an older widget is still closing
@@ -159,8 +164,8 @@ async function connect() {
   return false;
 }
 
-async function open() {
-  let endpoint;
+async function open(): Promise<boolean> {
+  let endpoint: { port: number; token: string; process: number; version: string };
   try {
     endpoint = JSON.parse(await readFile(ENDPOINT, 'utf8'));
   } catch {
@@ -177,7 +182,7 @@ async function open() {
     return false;
   }
   const attempt = net.connect(endpoint.port, '127.0.0.1');
-  const ok = await new Promise((resolve) => {
+  const ok = await new Promise<boolean>((resolve) => {
     attempt.once('connect', () => resolve(true));
     attempt.on('error', () => resolve(false));
   });
@@ -198,11 +203,11 @@ async function open() {
   return true;
 }
 
-function isOlder(running) {
+function isOlder(running: string): boolean {
   return running !== version && running.localeCompare(version, 'en', { numeric: true }) < 0;
 }
 
-function receive(message) {
+function receive(message: FromWidget | ToHost): void {
   if (message.type === 'window') {
     handle = message.handle;
     return;
@@ -213,15 +218,13 @@ function receive(message) {
   vscode.commands.executeCommand('beekeeper.host.receive', message).then(undefined, () => {});
 }
 
-function write(message) {
+function write(message: ToWidget): boolean {
   if (!socket) return false;
   socket.write(JSON.stringify(message) + '\n');
   return true;
 }
 
-function sendConfig() {
+function sendConfig(): void {
   const { foldAfterSeconds, edge, foldTo } = vscode.workspace.getConfiguration('beekeeper');
   write({ type: 'config', foldAfterSeconds, edge, foldTo });
 }
-
-module.exports = { activate, deactivate };

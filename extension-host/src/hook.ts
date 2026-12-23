@@ -2,21 +2,42 @@
 // Codex runs it with the argument `codex`, and also for SessionStart and Interrupt.
 // Cursor's CLI runs it with the argument `cursor`, for its own events.
 // Whatever goes wrong, it prints nothing, and the agent asks as usual.
-const { spawn } = require('node:child_process');
-const { randomUUID } = require('node:crypto');
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
-const core = require('./core.js');
+import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { Question } from '../../messages';
+import * as core from './core';
+import type { Item, Session } from './core';
 
 delete process.env.ELECTRON_RUN_AS_NODE; // set by the launcher, and not meant for the widget
 
-const APPS = { 'codex-tui': 'cli', codex_vscode: 'vscode', 'Codex Desktop': 'desktop' };
+const APPS: Record<string, string> = { 'codex-tui': 'cli', codex_vscode: 'vscode', 'Codex Desktop': 'desktop' };
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+/** What the agents write to the hook. Each event brings only some of it. */
+interface Input {
+  session_id: string;
+  hook_event_name: string;
+  cwd: string;
+  transcript_path: string; // Codex
+  workspace_roots: string[]; // Cursor
+  prompt?: string;
+  last_assistant_message?: string;
+  text: string; // Cursor's answer
+  tool_name: string;
+  tool_input: { command?: string; plan?: string; file_path?: string; description?: string; questions?: Question[] };
+}
+
+type Program = { id: number; program: string };
+type Update = Pick<Session, 'sessionId' | 'cwd' | 'agent'> & Partial<Pick<Session, 'name' | 'app' | 'status'>> & { prompt?: string };
+/** What an answer file holds: the user's reply, or a sign that they are at the session itself. */
+type Answer = { type: 'answer'; answers: Record<string, string> } | { type: 'decision'; allow: boolean } | { type: 'reveal' | 'dismiss' | 'seen' };
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function main() {
-  const input = JSON.parse(fs.readFileSync(0, 'utf8'));
+  const input: Input = JSON.parse(fs.readFileSync(0, 'utf8'));
   core.prepare();
   if (process.argv[2] === 'codex') return codex(input);
   if (process.argv[2] === 'cursor') return cursor(input);
@@ -24,36 +45,38 @@ async function main() {
   const session = () => core.readSessions().find((s) => s.sessionId === sessionId);
   const project = path.basename(input.cwd);
   const item = { id: randomUUID(), host: core.HOST, sessionId, project, time: Date.now() };
-  const saveItem = (more) => save({ ...item, ...more });
 
   if (input.hook_event_name !== 'PermissionRequest') {
     core.removeFinished(sessionId);
     const prompted = path.join(core.PROMPTED, path.basename(sessionId));
     if (input.hook_event_name === 'UserPromptSubmit') fs.writeFileSync(prompted, '');
     if (input.hook_event_name === 'SessionEnd') fs.rmSync(prompted, { force: true });
-    if (input.hook_event_name === 'Stop' && session()) {
-      saveItem({ type: 'finished', title: session().name ?? project, text: input.last_assistant_message ?? '' });
+    const ended = input.hook_event_name === 'Stop' && session();
+    if (ended) {
+      save({ ...item, type: 'finished', title: ended.name ?? project, text: input.last_assistant_message ?? '' });
       startWidget();
     }
     return;
   }
 
-  if (!session() || (!someoneListens() && !startWidget())) return;
+  const asking = session();
+  if (!asking || (!someoneListens() && !startWidget())) return;
   const { tool_name: tool, tool_input: toolInput } = input;
-  const title = session().name ?? project;
-  const isQuestion = tool === 'AskUserQuestion';
+  const title = asking.name ?? project;
   const detail = toolInput.command ?? toolInput.plan ?? toolInput.file_path ?? JSON.stringify(toolInput, null, 1);
-  saveItem({ hookPid: process.pid, title, ...(isQuestion ? { type: 'question', questions: toolInput.questions } : { type: 'permission', tool, detail }) });
+  const request = { ...item, hookPid: process.pid, title };
+  if (tool === 'AskUserQuestion') save({ ...request, type: 'question', questions: toolInput.questions ?? [] });
+  else save({ ...request, type: 'permission', tool, detail });
   process.on('exit', () => core.removeItem(item.id));
   for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(signal, () => process.exit());
 
   // Claude does not tell the hook when the terminal answers first, but its session stops waiting.
   for (let wasWaiting = false; ; await sleep(100)) {
-    const answer = core.readJson(path.join(core.ITEMS, `${item.id}.answer`));
+    const answer = core.readJson<Answer>(path.join(core.ITEMS, `${item.id}.answer`));
     if (answer) {
       const decision = answer.type === 'answer'
         ? { behavior: 'allow', updatedInput: { ...toolInput, answers: answer.answers } }
-        : answer.allow ? { behavior: 'allow' } : { behavior: 'deny', message: 'The user denied this in Beekeeper.' };
+        : answer.type === 'decision' && answer.allow ? { behavior: 'allow' } : { behavior: 'deny', message: 'The user denied this in Beekeeper.' };
       console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision } }));
       return;
     }
@@ -63,7 +86,7 @@ async function main() {
   }
 }
 
-async function codex(input) {
+async function codex(input: Input): Promise<void> {
   const { session_id: sessionId, hook_event_name: event, transcript_path: transcript, cwd } = input;
   if (event === 'SessionEnd') return forget(sessionId);
   const log = fs.readFileSync(transcript, 'utf8');
@@ -71,10 +94,11 @@ async function codex(input) {
   const app = APPS[originator];
   if (!app || typeof source !== 'string') return; // started by another program or another agent
 
+  const statuses: Record<string, string> = { UserPromptSubmit: 'busy', PermissionRequest: 'busy' };
   const session = await remember({
     sessionId, cwd, app, agent: 'codex',
     name: threadName(sessionId), prompt: input.prompt,
-    status: { UserPromptSubmit: 'busy', PermissionRequest: 'busy' }[event] ?? 'idle',
+    status: statuses[event] ?? 'idle',
   }, event === 'SessionStart', (chain) => chain.find(({ program }) => /(^|[\\/])codex(\.exe)?$/i.test(program)));
   if (!session) return;
   if (event === 'Stop') return finish(session, input.last_assistant_message);
@@ -86,7 +110,7 @@ async function codex(input) {
   const { tool_name: tool, tool_input: toolInput } = input;
   const detail = [toolInput.command ?? JSON.stringify(toolInput, null, 1), toolInput.description].filter(Boolean).join('\n\n');
   const item = itemOf(session);
-  const request = { ...item, type: 'permission', tool, detail };
+  const request = { ...item, type: 'permission' as const, tool, detail };
   // Once this hook ends, Codex asks. The card then only leads there, until Codex moves on.
   const onlyOpen = () => save({ ...request, id: randomUUID(), openOnly: true, transcript, size: core.fileSize(transcript) });
   if (app === 'desktop') return onlyOpen(); // no way to tell when the user is looking at it
@@ -97,7 +121,7 @@ async function codex(input) {
   const started = Date.now();
   // A widget that was just started needs a moment to connect.
   while (someoneListens() || Date.now() - started < 10_000) {
-    const answer = core.readJson(path.join(core.ITEMS, `${item.id}.answer`));
+    const answer = core.readJson<Answer>(path.join(core.ITEMS, `${item.id}.answer`));
     if (answer?.type === 'decision') {
       const decision = answer.allow ? { behavior: 'allow' } : { behavior: 'deny', message: 'The user denied this in Beekeeper.' };
       console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision } }));
@@ -109,7 +133,7 @@ async function codex(input) {
 }
 
 /** Cursor's permission hook runs for every command, whether or not Cursor would ask, so there are no permission cards. */
-async function cursor(input) {
+async function cursor(input: Input): Promise<void> {
   const { session_id: sessionId, hook_event_name: event, workspace_roots: [cwd] } = input;
   const answer = path.join(core.AGENTS, `${path.basename(sessionId)}.text`);
   if (event === 'afterAgentResponse') {
@@ -117,7 +141,8 @@ async function cursor(input) {
     return;
   }
   if (event === 'sessionEnd') return forget(sessionId);
-  const status = { beforeSubmitPrompt: 'busy', stop: 'idle' }[event];
+  const statuses: Record<string, string | undefined> = { beforeSubmitPrompt: 'busy', stop: 'idle' };
+  const status = statuses[event];
   const session = await remember({
     sessionId, cwd, agent: 'cursor', prompt: input.prompt, ...(status && { status }),
     // Only the CLI. Its launcher is the outermost of its processes. The editor runs the same hooks.
@@ -130,65 +155,65 @@ async function cursor(input) {
   if (event === 'stop') {
     // Cursor starts this hook without waiting for the one that brings the text.
     for (let i = 0; i < 20 && !fs.existsSync(answer); i++) await sleep(100);
-    finish(session, core.readJson(answer));
+    finish(session, core.readJson<string>(answer));
   }
 }
 
 /** Updates the record of a session, for agents that keep none. Undefined if its process is not found. */
-async function remember({ prompt, ...now }, started, findProcess) {
+async function remember({ prompt, ...now }: Update, started: boolean, findProcess: (chain: Program[]) => Program | undefined): Promise<Session | undefined> {
   const { sessionId } = now;
   const file = path.join(core.AGENTS, `${path.basename(sessionId)}.json`);
-  const old = core.readJson(file);
+  const old = core.readJson<Session>(file);
   let pid = !started && old && core.alive(old.pid) ? old.pid : undefined;
   if (!pid) {
     const table = await core.processes();
     pid = findProcess(core.climb(process.ppid, table).map((id) => ({ id, program: table.get(id)?.program ?? '' })))?.id;
   }
   if (!pid) return undefined;
-  const session = { ...old, ...now, pid, updatedAt: Date.now(), name: now.name ?? old?.name ?? prompt?.trim().split('\n')[0].slice(0, 60) };
+  const session = { status: 'idle', ...old, ...now, pid, updatedAt: Date.now(), name: now.name ?? old?.name ?? prompt?.trim().split('\n')[0].slice(0, 60) };
   core.writeAtomically(file, session);
   if (prompt !== undefined) fs.writeFileSync(path.join(core.PROMPTED, path.basename(sessionId)), '');
   return session;
 }
 
-function forget(sessionId) {
+function forget(sessionId: string): void {
   clear(sessionId);
   for (const end of ['json', 'text']) fs.rmSync(path.join(core.AGENTS, `${path.basename(sessionId)}.${end}`), { force: true });
 }
 
-function clear(sessionId) {
+function clear(sessionId: string): void {
   for (const item of core.readItems()) if (item.sessionId === sessionId) core.removeItem(item.id);
 }
 
-function itemOf({ sessionId, agent, name, cwd }) {
+function itemOf({ sessionId, agent, name, cwd }: Session) {
   const project = path.basename(cwd);
   return { id: randomUUID(), host: core.HOST, sessionId, project, agent, title: name ?? project, time: Date.now() };
 }
 
-const save = (item) => core.writeAtomically(path.join(core.ITEMS, `${item.id}.json`), item);
+const save = (item: Item) => core.writeAtomically(path.join(core.ITEMS, `${item.id}.json`), item);
 
-function finish(session, text) {
+function finish(session: Session, text: string | undefined): void {
   clear(session.sessionId);
   save({ ...itemOf(session), type: 'finished', text: text ?? '' });
   startWidget();
 }
 
 /** The name Codex gave the thread. It has none until the first answer. */
-function threadName(id) {
+function threadName(id: string): string | undefined {
   const file = path.join(process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex'), 'session_index.jsonl');
   if (!fs.existsSync(file)) return undefined;
   const line = fs.readFileSync(file, 'utf8').split('\n').findLast((l) => l.includes(id));
   return line && JSON.parse(line).thread_name;
 }
 
-function someoneListens() {
+function someoneListens(): boolean {
   return core.list(core.LISTENERS).some((pid) => core.alive(Number(pid)));
 }
 
 /** On the user's own PC, sessions in a plain terminal need the widget even with no VS Code open. */
-function startWidget() {
+function startWidget(): boolean {
   if (someoneListens()) return true;
-  const widget = core.readJson(path.join(core.BASE, 'widget.json'))?.path; // written by the local extension
+  const widget = core.readJson<{ path: string }>(path.join(core.BASE, 'widget.json'))?.path; // written by the local extension
   if (!widget || !fs.existsSync(widget)) return false;
   spawn(widget, ['--on-demand'], { detached: true, stdio: 'ignore' }).unref();
   return true;

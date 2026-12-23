@@ -1,0 +1,69 @@
+// What the widget, the local extension and the host half send each other: one JSON object per line. See docs/DESIGN.md.
+
+export type Agent = 'codex' | 'cursor'; // none: Claude
+
+export interface Question {
+  header?: string;
+  question: string;
+  multiSelect?: boolean;
+  options: { label: string; description?: string }[];
+}
+
+interface CardBase {
+  id: string;
+  host: string;
+  sessionId: string;
+  project: string;
+  title: string;
+  agent?: Agent;
+}
+
+export type Card = CardBase & (
+  | { type: 'finished'; text: string }
+  | { type: 'question'; questions: Question[] }
+  // held: the agent waits for this card before it asks by itself. openOnly: it asks already, so the card only leads there.
+  | { type: 'permission'; tool: string; detail: string; held?: boolean; openOnly?: boolean }
+);
+
+export interface SessionReport {
+  sessionId: string;
+  name: string;
+  project: string;
+  status: string;
+  agent?: Agent;
+  app?: string;
+  pid: number;
+}
+
+/** From the host half, through the local extension or standalone.js. */
+export type HostMessage =
+  | Card
+  | { type: 'open'; host: string; ids: string[] }
+  | { type: 'withdraw'; host: string; id: string }
+  | { type: 'sessions'; host: string; sessions: SessionReport[] }
+  | { type: 'viewing'; host: string; sessionId: string | null };
+
+export type ToWidget =
+  | HostMessage
+  | { type: 'hello'; token: string | undefined }
+  | { type: 'config'; foldAfterSeconds: number; edge: string; foldTo: string }
+  | { type: 'focused'; process: number }
+  | { type: 'raise'; process: number; handle?: number; name?: string }
+  | { type: 'local'; host: string }
+  | { type: 'hold'; hold: boolean };
+
+/** What the user did on a card or in the list. */
+export type Reply =
+  | { type: 'answer'; host: string; id: string; answers: Record<string, string> }
+  | { type: 'decision'; host: string; id: string; allow: boolean }
+  | { type: 'reveal'; host: string; sessionId: string; id?: string }
+  | { type: 'dismiss'; host: string; id: string };
+
+export type FromWidget =
+  | Reply
+  | { type: 'quit' }
+  | { type: 'window'; handle: number }
+  | { type: 'not raised' };
+
+/** What reaches the host half. The local extension adds the last two itself. */
+export type ToHost = Reply | { type: 'quit' } | { type: 'connected' } | { type: 'closed' };

@@ -1,31 +1,51 @@
 // Watches this machine's Claude and Codex sessions and the files its hooks write. Used by the host extension and by
 // standalone.js. Several copies may run at once: the widget ignores repeats.
-const { execFile } = require('node:child_process');
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
-const { promisify } = require('node:util');
+import { execFile } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import type { Agent, Card, HostMessage, SessionReport, ToHost } from '../../messages';
 
-const HOST = os.hostname();
-const BASE = path.join(os.homedir(), '.agent-notifier');
-const ITEMS = path.join(BASE, 'items'); // <id>.json from a hook, <id>.answer for it
-const PROMPTED = path.join(BASE, 'prompted'); // <session id>, touched when the user sends a prompt
-const LISTENERS = path.join(BASE, 'listeners'); // <pid> of each reporter with a connected widget
-const AGENTS = path.join(BASE, 'agents'); // <session id>.json, kept by the hook for agents without such files
+export const HOST = os.hostname();
+export const BASE = path.join(os.homedir(), '.agent-notifier');
+export const ITEMS = path.join(BASE, 'items'); // <id>.json from a hook, <id>.answer for it
+export const PROMPTED = path.join(BASE, 'prompted'); // <session id>, touched when the user sends a prompt
+export const LISTENERS = path.join(BASE, 'listeners'); // <pid> of each reporter with a connected widget
+export const AGENTS = path.join(BASE, 'agents'); // <session id>.json, kept by the hook for agents without such files
 const SESSIONS = path.join(process.env.CLAUDE_CONFIG_DIR ?? path.join(os.homedir(), '.claude'), 'sessions');
 const DAY = 24 * 60 * 60 * 1000;
 
-function prepare() {
+/** A card as the hook saves it, with what the widget need not know. */
+export type Item = Card & { time: number; hookPid?: number; transcript?: string; size?: number };
+
+/** A running session, as Claude or our hook records it. */
+export interface Session {
+  sessionId: string;
+  pid: number;
+  cwd: string;
+  status: string;
+  updatedAt: number;
+  name?: string;
+  kind?: string; // Claude only
+  entrypoint?: string; // Claude only
+  agent?: Agent; // the others only
+  app?: string; // Codex only
+}
+
+export type ProcessTable = Map<number, { parent: number; program: string }>;
+
+export function prepare(): void {
   for (const dir of [BASE, ITEMS, PROMPTED, LISTENERS, AGENTS]) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
 }
 
-function writeAtomically(file, value) {
+export function writeAtomically(file: string, value: unknown): void {
   const temporary = `${file}.${process.pid}.tmp`;
   fs.writeFileSync(temporary, JSON.stringify(value), { mode: 0o600 });
   fs.renameSync(temporary, file);
 }
 
-function readJson(file) {
+export function readJson<T>(file: string): T | undefined {
   try {
     return JSON.parse(fs.readFileSync(file, 'utf8'));
   } catch {
@@ -33,7 +53,7 @@ function readJson(file) {
   }
 }
 
-function list(dir) {
+export function list(dir: string): string[] {
   try {
     return fs.readdirSync(dir);
   } catch {
@@ -41,17 +61,17 @@ function list(dir) {
   }
 }
 
-function alive(pid) {
+export function alive(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
   } catch (error) {
-    return error.code === 'EPERM';
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
   }
 }
 
 /** Every process with its parent and program path. */
-async function processes() {
+export async function processes(): Promise<ProcessTable> {
   const windows = process.platform === 'win32';
   const script = 'Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, ExecutablePath | % { "$($_.ProcessId) $($_.ParentProcessId) $($_.ExecutablePath)" }';
   const { stdout } = await promisify(execFile)(
@@ -66,22 +86,22 @@ async function processes() {
 }
 
 /** A process, its parent, and so on up. */
-function climb(pid, table) {
-  const chain = [];
-  for (let next = pid; next && !chain.includes(next); next = table.get(next)?.parent) chain.push(next);
+export function climb(pid: number, table: ProcessTable): number[] {
+  const chain: number[] = [];
+  for (let next: number | undefined = pid; next && !chain.includes(next); next = table.get(next)?.parent) chain.push(next);
   return chain;
 }
 
-function readSessions() {
+export function readSessions(): Session[] {
   return [...claudeSessions(), ...otherSessions()];
 }
 
-function otherSessions() {
+function otherSessions(): Session[] {
   const waiting = readItems().filter((item) => item.type === 'permission').map((item) => item.sessionId);
-  const sessions = [];
+  const sessions: Session[] = [];
   for (const name of list(AGENTS).filter((n) => n.endsWith('.json'))) {
     const file = path.join(AGENTS, name);
-    const session = readJson(file);
+    const session = readJson<Session>(file);
     if (!session) continue;
     if (alive(session.pid)) sessions.push(waiting.includes(session.sessionId) ? { ...session, status: 'waiting' } : session);
     else fs.rmSync(file, { force: true });
@@ -90,17 +110,17 @@ function otherSessions() {
 }
 
 /** Claude's own record of its running sessions. Undocumented. */
-function claudeSessions() {
+function claudeSessions(): Session[] {
   return list(SESSIONS)
     .filter((name) => /^\d+\.json$/.test(name) && alive(Number(name.slice(0, -5))))
-    .map((name) => readJson(path.join(SESSIONS, name)))
-    .filter((session) => session?.sessionId && session.kind === 'interactive');
+    .map((name) => readJson<Session>(path.join(SESSIONS, name)))
+    .filter((session): session is Session => !!session?.sessionId && session.kind === 'interactive');
 }
 
-function readItems() {
-  const items = [];
+export function readItems(): Item[] {
+  const items: Item[] = [];
   for (const name of list(ITEMS).filter((n) => n.endsWith('.json'))) {
-    const item = readJson(path.join(ITEMS, name));
+    const item = readJson<Item>(path.join(ITEMS, name));
     if (!item) continue;
     // Codex writes to its transcript again once a prompt of its own has been answered.
     const answered = item.transcript && fileSize(item.transcript) !== item.size;
@@ -111,32 +131,39 @@ function readItems() {
   return items.sort((a, b) => a.time - b.time);
 }
 
-function fileSize(file) {
+export function fileSize(file: string): number | undefined {
   return fs.statSync(file, { throwIfNoEntry: false })?.size;
 }
 
-function removeItem(id) {
+export function removeItem(id: string): void {
   for (const end of ['json', 'answer']) fs.rmSync(path.join(ITEMS, `${id}.${end}`), { force: true });
 }
 
-function removeFinished(sessionId) {
+export function removeFinished(sessionId: string): void {
   for (const item of readItems()) if (item.type === 'finished' && item.sessionId === sessionId) removeItem(item.id);
 }
 
 /** Codex shows its own prompt only after the hook ends, so end it when the user gets there. */
-function letCodexAsk(shouldEnd) {
+export function letCodexAsk(shouldEnd: (item: Item) => boolean): void {
   for (const item of readItems()) {
-    if (item.held && shouldEnd(item)) writeAtomically(path.join(ITEMS, `${item.id}.answer`), { type: 'seen' });
+    if (item.type === 'permission' && item.held && shouldEnd(item)) writeAtomically(path.join(ITEMS, `${item.id}.answer`), { type: 'seen' });
   }
 }
 
-function promptedAt(sessionId) {
+export function promptedAt(sessionId: string): number {
   return fs.statSync(path.join(PROMPTED, sessionId), { throwIfNoEntry: false })?.mtimeMs ?? 0;
 }
 
 /** Reports changes with `send(message)`, which resolves to whether the widget got the message. */
-class Reporter {
-  constructor(send) {
+export class Reporter {
+  private readonly listener: string;
+  readonly send: (message: HostMessage) => Promise<boolean>;
+  private sent = new Set<string>(); // card ids
+  private sentSessions: string | undefined;
+  private sentOpen = false;
+  private ticking = false;
+
+  constructor(send: (message: HostMessage) => Promise<boolean>) {
     this.listener = path.join(LISTENERS, String(process.pid));
     this.send = async (message) => {
       const ok = await send(message);
@@ -148,13 +175,13 @@ class Reporter {
   }
 
   /** Forgets what the widget knows, so that everything is sent again. */
-  reset() {
+  reset(): void {
     this.sent = new Set();
     this.sentSessions = undefined;
     this.sentOpen = false;
   }
 
-  async tick() {
+  async tick(): Promise<void> {
     if (this.ticking) return;
     this.ticking = true;
     try {
@@ -168,7 +195,7 @@ class Reporter {
       for (const id of this.sent) {
         if (!items.some((item) => item.id === id) && (await this.send({ type: 'withdraw', host: HOST, id }))) this.sent.delete(id);
       }
-      const sessions = readSessions().map((s) => ({
+      const sessions = readSessions().map((s): SessionReport => ({
         sessionId: s.sessionId, name: s.name ?? path.basename(s.cwd), project: path.basename(s.cwd), status: s.status, agent: s.agent, app: s.app, pid: s.pid,
       }));
       const text = JSON.stringify(sessions);
@@ -178,24 +205,20 @@ class Reporter {
     }
   }
 
-  receive(message) {
+  receive(message: ToHost): void {
     if (message.type === 'connected') this.reset();
     else if (message.type === 'quit' || message.type === 'closed') this.close();
-    if (message.host !== HOST) return;
+    if (!('host' in message) || message.host !== HOST) return;
     if (message.type === 'reveal') removeFinished(message.sessionId);
     if (!message.id) return;
-    const item = readJson(path.join(ITEMS, `${path.basename(message.id)}.json`));
+    const item = readJson<Item>(path.join(ITEMS, `${path.basename(message.id)}.json`));
     if (!item) return;
-    if (item.type === 'finished' || (item.openOnly && message.type === 'dismiss')) removeItem(item.id);
-    else if (item.held || message.type === 'answer' || message.type === 'decision') writeAtomically(path.join(ITEMS, `${item.id}.answer`), message);
+    const { openOnly = false, held = false } = item.type === 'permission' ? item : {};
+    if (item.type === 'finished' || (openOnly && message.type === 'dismiss')) removeItem(item.id);
+    else if (held || message.type === 'answer' || message.type === 'decision') writeAtomically(path.join(ITEMS, `${item.id}.answer`), message);
   }
 
-  close() {
+  close(): void {
     fs.rmSync(this.listener, { force: true });
   }
 }
-
-module.exports = {
-  AGENTS, BASE, HOST, ITEMS, LISTENERS, PROMPTED, Reporter,
-  alive, climb, fileSize, letCodexAsk, list, prepare, processes, promptedAt, readItems, readJson, readSessions, removeFinished, removeItem, writeAtomically,
-};

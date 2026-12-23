@@ -20,7 +20,7 @@ What each agent's hooks allow, from its docs and source on 2026-12-23. **Only Cl
 
 ## Adding one
 
-An adapter lives in `extension-host/hook.js`. It needs a session id, a folder, a way to find the agent's process, and the events for "prompted", "finished" and "ended". `remember`, `finish`, `clear` and `forget` do the rest. See `cursor()` for the shortest example.
+An adapter lives in `extension-host/src/hook.ts`. It needs a session id, a folder, a way to find the agent's process, and the events for "prompted", "finished" and "ended". `remember`, `finish`, `clear` and `forget` do the rest. See `cursor()` for the shortest example.
 
 - **Approvals:** most agents show their own prompt only after the hook ends. Hold the request the way `codex()` does, and let go when the user looks at the session.
 - **Double cards:** Grok Build also reads `~/.claude/settings.json` and `~/.cursor/hooks.json`, and Copilot CLI reads a project's `.claude/settings.json`. The Claude part of the hook ignores sessions that Claude itself does not list.
