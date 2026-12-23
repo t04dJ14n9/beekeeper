@@ -136,6 +136,10 @@ else if (require.main === module) {
   writeLauncher();
   core.writeAtomically(path.join(core.BASE, 'widget.json'), { path: widget, node: process.execPath });
   if (action === 'add') console.log(addAllHooks());
-  // Prints the files that have no hook of ours yet.
-  else for (const [file] of hookFiles()) if (!/\.agent-notifier[\\/]+hook\b/.test(fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '')) console.log(file);
+  // Prints the files that lack a hook of ours, all of them or one that is new in this version.
+  else for (const [file, events] of hookFiles()) {
+    const hooks = core.readJson<{ hooks?: Record<string, unknown> }>(file)?.hooks;
+    const names = Array.isArray(events) ? events : Object.keys(events);
+    if (names.some((event) => !JSON.stringify(hooks?.[event] ?? '').includes('.agent-notifier'))) console.log(file);
+  }
 }

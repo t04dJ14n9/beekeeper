@@ -7,8 +7,8 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import type { Agent, Card, HostMessage, SessionReport, ToHost } from '../../messages';
 
-export const HOST = hostName();
 export const BASE = path.join(os.homedir(), '.agent-notifier');
+export const HOST = hostName();
 export const ITEMS = path.join(BASE, 'items'); // <id>.json from a hook, <id>.answer for it
 export const PROMPTED = path.join(BASE, 'prompted'); // <session id>, touched when the user sends a prompt
 const LISTENERS = path.join(BASE, 'listeners'); // <host>.<pid> of each reporter with a connected widget, holding when it last reached it
@@ -37,8 +37,15 @@ export interface Session {
 /** The name of this computer. It must stay the same while programs run, or they no longer match each other's cards. */
 function hostName(): string {
   if (process.platform === 'darwin') {
-    try { // the usual name changes with the network
-      return execFileSync('/usr/sbin/scutil', ['--get', 'LocalHostName'], { encoding: 'utf8' }).trim();
+    // The usual name changes with the network, and even this one when another computer there has it. Keep the first.
+    const file = path.join(BASE, 'host');
+    const kept = readJson<string>(file);
+    if (kept) return kept;
+    try {
+      const name = execFileSync('/usr/sbin/scutil', ['--get', 'LocalHostName'], { encoding: 'utf8' }).trim();
+      fs.mkdirSync(BASE, { recursive: true, mode: 0o700 });
+      writeAtomically(file, name);
+      return name;
     } catch {}
   }
   return os.hostname() + (/microsoft/i.test(os.release()) ? ' (WSL)' : ''); // WSL has the name of its PC
@@ -183,7 +190,12 @@ export class Reporter {
     this.listener = path.join(LISTENERS, `${HOST}.${process.pid}`);
     this.send = async (message) => {
       const ok = await send(message);
-      if (ok) writeAtomically(this.listener, (this.reachedAt = Date.now())); // tells hooks it is worth waiting
+      if (ok) {
+        this.reachedAt = Date.now();
+        try {
+          writeAtomically(this.listener, this.reachedAt); // tells hooks it is worth waiting
+        } catch {} // Windows refuses while a hook is reading it. The next one is soon enough
+      }
       return ok;
     };
     prepare();

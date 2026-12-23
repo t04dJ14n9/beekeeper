@@ -10,7 +10,7 @@ An agent notifier to better swarm it: one small cross-platform widget for all yo
 - **Queues what you missed.** Requests come first, then finished sessions you have not looked at. Nothing pops up for a session already on your screen (on a Mac, only for sessions in VS Code so far).
 - **Lists every session.** Click the menu bar icon on a Mac. On Windows, click the tray icon or the tab at the edge of the screen. Or run **Beekeeper: Show Sessions** from the Command Palette.
 - **Goes there.** Click a session to bring up its VS Code terminal, tmux pane, chat, or tab in Windows Terminal or the Mac's Terminal. For other terminals on a Mac it brings up the app, not the exact window.
-- **Stays out of the way.** Cards fold after 10 seconds, or when you click Hide.
+- **Stays out of the way.** Cards fold after 10 seconds, or when you click Hide. On a Mac also when you click another window.
 - **Makes a sound, if you like.** Turn on `beekeeper.sound` for two soft notes: rising when an agent waits for you, falling when one has finished.
 
 ![Cards fold to the edge of the screen, and the list shows every session](docs/images/sessions.gif)
@@ -95,7 +95,7 @@ For agents in plain terminals on this PC, without the extension. A Mac needs the
 
 1. Download `Beekeeper.exe` from the [latest release](https://github.com/t04dJ14n9/beekeeper/releases/latest) and put it where it can stay.
 2. Run it. It asks before adding its hooks. The file is not signed, so Windows may warn you first.
-3. To keep it running, right-click its tray icon and choose **Start at login**. Otherwise a hook starts it when an agent needs you.
+3. To keep it running, right-click its tray icon and choose **Start at login**. Otherwise a hook starts it when an agent needs you. If no cards come after you chose **Quit**, run `Beekeeper.exe` once more.
 
 It needs Node.js, or VS Code installed (it does not have to be open).
 
@@ -117,11 +117,11 @@ The hooks go into Claude's settings, and into those of Codex and Cursor if `~/.c
 
 Sessions started before the hooks were added appear in the list but send no cards.
 
-After an update from 0.6 or older, add the hooks once more: Claude has a new one, for a turn that ends in an API error or a usage limit.
+After an update from 0.6 or older, add the hooks once more, on this computer and in a window of each SSH host. Claude has a new one, for a turn that ends in an API error or a usage limit.
 
 ## Uninstall
 
-Uninstall the extension and restart VS Code: it then removes its hooks from this computer. On each SSH host, uninstall **Beekeeper (host)** in the same way. Afterwards you can delete `~/.agent-notifier`.
+Uninstall the extension and restart VS Code: it then removes its hooks from this computer. On each SSH host, uninstall **Beekeeper (host)**, run **Remote-SSH: Kill VS Code Server on Host...** and connect once more. Afterwards you can delete `~/.agent-notifier`.
 
 To do it by hand, or if you only disable the extension, delete the entries whose command contains `.agent-notifier/hook` from `~/.claude/settings.json`, `~/.codex/hooks.json` and `~/.cursor/hooks.json`.
 

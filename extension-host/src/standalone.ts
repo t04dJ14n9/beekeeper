@@ -25,6 +25,6 @@ createInterface({ input: socket }).on('error', () => {}).on('line', (line) => {
 
 // The widget may exit once no VS Code window is connected and nothing runs here.
 setInterval(() => {
-  reporter.tick();
+  reporter.tick().catch(() => {}); // again in half a second
   write({ type: 'hold', hold: readSessions().length + readItems().length > 0 });
 }, 500);

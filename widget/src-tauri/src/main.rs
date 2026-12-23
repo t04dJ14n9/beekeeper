@@ -610,24 +610,28 @@ fn behave_like_a_panel(window: &WebviewWindow) -> tauri::Result<()> {
     Ok(())
 }
 
+/// Where the menu bar icon is, in points.
+#[cfg(target_os = "macos")]
+fn icon_area(app: &AppHandle) -> Option<(LogicalPosition<f64>, LogicalSize<f64>)> {
+    let tray = app.tray_by_id("tray")?;
+    let rect = tray.rect().ok()??;
+    // The rectangle is scaled like the monitor the icon is on, so take that out again.
+    let scale = tray.with_inner_tray_icon(|tray| unsafe {
+        use objc2::{msg_send, runtime::AnyObject};
+        let button: *mut AnyObject = msg_send![&*tray.ns_status_item()?, button];
+        let window: *mut AnyObject = msg_send![button, window];
+        Some(msg_send![window, backingScaleFactor])
+    });
+    let scale: f64 = scale.ok()??;
+    Some((rect.position.to_logical(scale), rect.size.to_logical(scale)))
+}
+
 /// Hangs the window from the menu bar icon, on the screen in use. A Mac has no edge tab.
 #[cfg(target_os = "macos")]
 fn place(window: &WebviewWindow, _tab: bool, height: f64, _left: bool) -> tauri::Result<()> {
     const GAP: f64 = 6.0;
     // The right end of the icon: the left one moves with the number beside it.
-    let icon = window.app_handle().tray_by_id("tray").and_then(|tray| {
-        let rect = tray.rect().ok()??;
-        // The rectangle is scaled like the monitor the icon is on, so take that out again.
-        let scale = tray.with_inner_tray_icon(|tray| unsafe {
-            use objc2::{msg_send, runtime::AnyObject};
-            let button: *mut AnyObject = msg_send![&*tray.ns_status_item()?, button];
-            let window: *mut AnyObject = msg_send![button, window];
-            Some(msg_send![window, backingScaleFactor])
-        });
-        let scale: f64 = scale.ok()??;
-        let (position, size) = (rect.position.to_logical::<f64>(scale), rect.size.to_logical::<f64>(scale));
-        Some((position.x + size.width, position.y + size.height / 2.0))
-    });
+    let icon = icon_area(window.app_handle()).map(|(position, size)| (position.x + size.width, position.y + size.height / 2.0));
     // On a Mac this takes points, not pixels.
     let under_icon = icon.and_then(|(right, y)| Some((window.monitor_from_point(right, y).ok()??, right)));
     // The menu bar hides icons it has no room for.
@@ -668,20 +672,36 @@ fn place(window: &WebviewWindow, tab: bool, height: f64, left: bool) -> tauri::R
     window.set_size(PhysicalSize::new(width, height))
 }
 
-/// Where the pointer is on the page, if it is on it. A Mac tells the page only while its window has the focus.
+/// Where the pointer is on the page, if it is on it, whether it is on the menu bar icon, and the seconds since the last
+/// click in any program. A Mac tells the page none of this, since its window never has the focus.
+#[cfg(target_os = "macos")]
 #[tauri::command]
-fn pointer(window: WebviewWindow) -> tauri::Result<Option<(f64, f64)>> {
+fn pointer(window: WebviewWindow) -> tauri::Result<Value> {
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGEventSourceSecondsSinceLastEventType(state: i32, event: u32) -> f64;
+    }
+    let clicked = [1, 3].map(|button| unsafe { CGEventSourceSecondsSinceLastEventType(1, button) }); // left and right
     let Some(primary) = window.primary_monitor()? else {
-        return Ok(None);
+        return Ok(Value::Null);
     };
-    // There the pointer is scaled like the primary monitor, and the window like its own.
-    let at = window.cursor_position()?.to_logical::<f64>(primary.scale_factor());
+    // The pointer is scaled like the primary monitor, and the window like its own.
+    let pointer = window.cursor_position()?.to_logical::<f64>(primary.scale_factor());
     let scale = window.scale_factor()?;
-    let corner = window.outer_position()?.to_logical::<f64>(scale);
-    let size = window.outer_size()?.to_logical::<f64>(scale);
-    let (x, y) = (at.x - corner.x, at.y - corner.y);
-    Ok(((0.0..size.width).contains(&x) && (0.0..size.height).contains(&y)).then_some((x, y)))
+    let on = |corner: LogicalPosition<f64>, size: LogicalSize<f64>| {
+        let (x, y) = (pointer.x - corner.x, pointer.y - corner.y);
+        ((0.0..size.width).contains(&x) && (0.0..size.height).contains(&y)).then_some((x, y))
+    };
+    Ok(json!({
+        "at": on(window.outer_position()?.to_logical(scale), window.outer_size()?.to_logical(scale)),
+        "onIcon": icon_area(window.app_handle()).is_some_and(|(corner, size)| on(corner, size).is_some()),
+        "clicked": clicked[0].min(clicked[1]),
+    }))
 }
+
+#[cfg(not(target_os = "macos"))]
+#[tauri::command]
+fn pointer() {}
 
 /// The page draws the icon, because it already has fonts and a canvas.
 #[tauri::command]

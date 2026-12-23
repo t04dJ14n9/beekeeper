@@ -53,6 +53,7 @@ async function main() {
   const item = { id: randomUUID(), host: core.HOST, sessionId, project, time: Date.now() };
 
   if (input.hook_event_name !== 'PermissionRequest') {
+    if (input.agent_id) return; // an API error of a subagent, while the session goes on
     core.removeFinished(sessionId);
     const prompted = path.join(core.PROMPTED, path.basename(sessionId));
     if (input.hook_event_name === 'UserPromptSubmit') fs.writeFileSync(prompted, '');
@@ -141,6 +142,7 @@ async function codex(input: Input): Promise<void> {
     if (answer) return;
     await sleep(100);
   }
+  onlyOpen(); // for when the widget is back, as after a laptop has slept
 }
 
 /** Cursor's permission hook runs for every command, whether or not Cursor would ask, so there are no permission cards. */

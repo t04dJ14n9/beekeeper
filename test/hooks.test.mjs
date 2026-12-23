@@ -9,8 +9,9 @@ import { after, test } from 'node:test';
 
 const OUT = path.join(import.meta.dirname, '..', 'extension-host', 'out');
 const WINDOWS = process.platform === 'win32';
-const { HOST } = createRequire(import.meta.url)(path.join(OUT, 'core.js'));
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'beekeeper-')));
+process.env.HOME = process.env.USERPROFILE = root; // nothing here may touch the real one
+const { HOST, Reporter } = createRequire(import.meta.url)(path.join(OUT, 'core.js'));
 const children = [];
 const timers = [];
 after(() => {
@@ -193,6 +194,34 @@ test('a turn that ends in an error leaves a card', async () => {
   assert.equal(home.items()[0].text, 'API Error: rate limit');
 });
 
+test('an API error of a subagent leaves the session alone', async () => {
+  const home = new Home().ready().claude();
+  await home.hook({ hook_event_name: 'StopFailure', agent_id: 'a1', last_assistant_message: 'API Error: overloaded' }).done;
+  assert.deepEqual(home.items(), []);
+});
+
+test('checking finds a hook that is new in this version', () => {
+  const home = new Home();
+  home.install('add');
+  const file = home.file('.claude', 'settings.json');
+  const settings = JSON.parse(fs.readFileSync(file, 'utf8'));
+  delete settings.hooks.StopFailure;
+  home.write(file, settings);
+  assert.equal(home.install('check').stdout.trim(), file);
+});
+
+test('the reporter goes on when its sign of life cannot be written', async () => {
+  const reporter = new Reporter(async () => true);
+  const rename = fs.renameSync;
+  fs.renameSync = () => { throw Object.assign(new Error('in use'), { code: 'EPERM' }); };
+  try {
+    await reporter.tick();
+  } finally {
+    fs.renameSync = rename;
+    reporter.close();
+  }
+});
+
 test('with no widget the hook says nothing, so that Claude asks as usual', async () => {
   const home = new Home().ready().claude('waiting');
   assert.equal(await home.hook(ask).done, '');
@@ -310,6 +339,17 @@ for (const as of ['/opt/node_modules/@openai/codex/vendor/codex', '/Applications
     assert.equal(decision(await hook.done).behavior, 'allow');
   });
 }
+
+test('when the widget leaves, Codex asks by itself and a card still leads there', { skip: WINDOWS }, async () => {
+  const home = new Home().ready().widget();
+  const transcript = home.file('transcript.jsonl');
+  home.write(transcript, `${JSON.stringify({ payload: { source: 'cli', originator: 'codex-tui' } })}\n{"approvals_reviewer":"user"}\n`);
+  const hook = home.hook({ ...ask, transcript_path: transcript }, { as: '/opt/codex', argument: 'codex' });
+  await until(() => home.items()[0]);
+  home.leave();
+  assert.equal(await hook.done, '');
+  assert.deepEqual(home.items().map((card) => card.openOnly), [true]);
+});
 
 test('a finished Cursor CLI session leaves a card with its text', { skip: WINDOWS }, async () => {
   const home = new Home().ready();

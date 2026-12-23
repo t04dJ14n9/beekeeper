@@ -10,7 +10,7 @@ An agent notifier to better swarm it: one small cross-platform widget for all yo
 - **Queues what you missed.** Requests come first, then finished sessions you have not looked at. Nothing pops up for a session already on your screen (on a Mac, only for sessions in VS Code so far).
 - **Lists every session.** Click the menu bar icon on a Mac. On Windows, click the tray icon or the tab at the edge of the screen. Or run **Beekeeper: Show Sessions** from the Command Palette.
 - **Goes there.** Click a session to bring up its VS Code terminal, tmux pane, chat, or tab in Windows Terminal or the Mac's Terminal. For other terminals on a Mac it brings up the app, not the exact window.
-- **Stays out of the way.** Cards fold after 10 seconds, or when you click Hide.
+- **Stays out of the way.** Cards fold after 10 seconds, or when you click Hide. On a Mac also when you click another window.
 - **Makes a sound, if you like.** Turn on `beekeeper.sound` for two soft notes: rising when an agent waits for you, falling when one has finished.
 
 ![Cards fold to the edge of the screen, and the list shows every session](https://raw.githubusercontent.com/t04dJ14n9/beekeeper/main/docs/images/sessions.gif)
@@ -27,6 +27,8 @@ It follows your light or dark theme:
 2. Run **Beekeeper: Install Hooks on This Machine** from the Command Palette. It asks first, keeps your other hooks and saves a backup. In Codex, trust the hooks with `/hooks`.
 3. When you open an SSH window, Beekeeper offers to set up that host. Click **Set Up**: it installs its host part there, then asks before adding its hooks.
 
+After an update from 0.6 or older, do step 2 once more, on this computer and in a window of each SSH host. Claude has a new hook, for a turn that ends in an API error or a usage limit.
+
 The widget runs on Windows (x64) and on Macs with Apple silicon and macOS 14.5 or later. Agents can run on Windows, on macOS, or on Linux over Remote-SSH.
 
 ## What each agent supports
@@ -39,7 +41,7 @@ The widget runs on Windows (x64) and on Macs with Apple silicon and macOS 14.5 o
 
 ## Uninstall
 
-Uninstall the extension and restart VS Code: it then removes its hooks from this computer. On each SSH host, uninstall **Beekeeper (host)** in the same way. Afterwards you can delete `~/.agent-notifier`.
+Uninstall the extension and restart VS Code: it then removes its hooks from this computer. On each SSH host, uninstall **Beekeeper (host)**, run **Remote-SSH: Kill VS Code Server on Host...** and connect once more. Afterwards you can delete `~/.agent-notifier`.
 
 To do it by hand, or if you only disable the extension, delete the entries whose command contains `.agent-notifier/hook` from `~/.claude/settings.json`, `~/.codex/hooks.json` and `~/.cursor/hooks.json`.
 

@@ -88,7 +88,7 @@ For a plain terminal, the widget compares the title of the foreground window wit
 
 ### Local and remote together
 
-`host` tells machines apart. It must not change while programs run, so a Mac uses its `LocalHostName`: the usual host name changes with the network. WSL adds `(WSL)`, since it has the name of its PC. Several hosts may share one home folder, so each leaves the files of the others alone. In a local window the host half runs on the user's computer, inside the local extension and next to `standalone.js`. Both report the same items, and the widget ignores repeats.
+`host` tells machines apart. It must not change while programs run, so a Mac uses its `LocalHostName`, and keeps the first one in `~/.agent-notifier/host`: the usual host name changes with the network. WSL adds `(WSL)`, since it has the name of its PC. Several hosts may share one home folder, so each leaves the files of the others alone. In a local window the host half runs on the user's computer, inside the local extension and next to `standalone.js`. Both report the same items, and the widget ignores repeats.
 
 ### Standalone
 
@@ -204,7 +204,7 @@ Still open:
 - Clicking the tray icon and its Quit item, 125% and 150% scaling, and changing the monitor setup.
 - Claude's VS Code chat tab: answering it, viewing it and opening it.
 - Free-text answers ("Type something else"). The format is not documented, and the widget never takes keyboard focus.
-- Permission prompts in parallel: one answered in the terminal clears its card only when the session stops waiting.
+- Permission prompts in parallel: one answered in the terminal clears its card only when the session stops waiting. And when the session stops waiting, the card of a background agent goes too, although its prompt then appears in the terminal.
 - Mac: see [below](#mac).
 
 For tests over SSH, close VS Code windows normally. A killed window leaves its extension host running on the server for hours.
@@ -220,7 +220,7 @@ How it differs from Windows:
 - The widget is an accessory app: no Dock icon. This must be set before the app launches. Set in Tauri's `setup`, it came after the window was made, and cards did not show over full-screen apps.
 - Starting it, showing a card and clicking a card all leave the focus where it is. For the click that takes `_setPreventsActivation:`, an undocumented call, since only an `NSPanel` can do it officially and Tauri makes none. Should it go away, a click takes the focus.
 - `acceptFirstMouse` is set, or the first click on a card would only select the window.
-- WebKit tells a page about the pointer only while its window has the focus. So the page asks the widget where the pointer is, ten times a second while cards show, and sets a `hover` class.
+- WebKit tells a page about the pointer only while its window has the focus. So the page asks the widget where the pointer is and how long ago the last click was, ten times a second while cards show. It sets a `hover` class, and folds after a click elsewhere, as a menu does. A card that came by itself first stays for a second, so that it is seen.
 - The sound is made with Web Audio. Close the `AudioContext` afterwards: an open one keeps a Mac from sleeping.
 - Raising a VS Code window runs its own `code --folder-uri <uri>`. For a session in Terminal the widget selects the tab with its tty, for which macOS asks once. In other terminals it brings the app forward.
 

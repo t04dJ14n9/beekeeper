@@ -55,7 +55,7 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
   );
   context.subscriptions.push(vscode.window.onDidChangeWindowState(reportFocus));
-  connected();
+  tellHooks().catch(() => {}).finally(connected); // the path changes with each version
   // In an SSH window the host half runs only on the host, but the hooks on this computer need their scripts too.
   if (vscode.env.remoteName) (require(context.asAbsolutePath('bin/install.js')) as { writeScripts(): void }).writeScripts();
   startHost(context).catch((error) => console.error('Beekeeper:', error));
@@ -73,7 +73,12 @@ async function startHost(context: vscode.ExtensionContext): Promise<void> {
   }
   const running = await hostVersion(20);
   if (!running) return offerSetup(context.globalState);
-  if (running !== version) await installHost(); // starts with the next window
+  if (running !== version) {
+    await installHost();
+    const reload = 'Reload Window';
+    const answer = await vscode.window.showInformationMessage('Beekeeper was updated on this host. Reload the window to use it.', reload);
+    if (answer === reload) vscode.commands.executeCommand('workbench.action.reloadWindow');
+  }
 }
 
 async function offerSetup(state: vscode.Memento): Promise<void> {
@@ -172,16 +177,20 @@ async function connect(): Promise<boolean> {
   return false;
 }
 
+/** Lets a hook on this PC start the widget when no VS Code is open, and the widget find VS Code's own Node.js. */
+async function tellHooks(): Promise<void> {
+  const base = path.join(os.homedir(), '.agent-notifier');
+  await mkdir(base, { recursive: true, mode: 0o700 });
+  await writeFile(path.join(base, 'widget.json'), JSON.stringify({ path: widgetPath, node: process.execPath }));
+}
+
 async function startWidget(): Promise<void> {
   const failed = (error: Error) => {
     stopped = true; // or every window would repeat this every 2 seconds
     vscode.window.showErrorMessage(`Beekeeper could not start its widget: ${error.message}. Run "Beekeeper: Show Sessions" to try again.`);
   };
   try {
-    // Lets a hook on this PC start the widget when no VS Code is open, and the widget find VS Code's own Node.js.
-    const base = path.join(os.homedir(), '.agent-notifier');
-    await mkdir(base, { recursive: true, mode: 0o700 });
-    await writeFile(path.join(base, 'widget.json'), JSON.stringify({ path: widgetPath, node: process.execPath }));
+    await tellHooks();
     spawn(widgetPath, ['--on-demand'], { detached: true, stdio: 'ignore' }).on('error', failed).unref();
   } catch (error) {
     failed(error as Error);
@@ -192,9 +201,13 @@ async function open(): Promise<boolean> {
   let endpoint: { port: number; token: string; process: number; version: string };
   try {
     endpoint = JSON.parse(await readFile(ENDPOINT, 'utf8'));
-    process.kill(endpoint.process, 0); // throws if the widget is gone. Another program may have its port by now
   } catch {
     return false;
+  }
+  try {
+    process.kill(endpoint.process, 0);
+  } catch (error) { // the widget is gone, and another program may have its port by now
+    if ((error as NodeJS.ErrnoException).code !== 'EPERM') return false; // on Windows it may run as administrator
   }
   const attempt = net.connect(endpoint.port, '127.0.0.1');
   const ok = await new Promise<boolean>((resolve) => {
@@ -202,7 +215,7 @@ async function open(): Promise<boolean> {
     attempt.on('error', () => resolve(false));
   });
   if (!ok) return false;
-  if (isOlder(endpoint.version)) {
+  if (!stopped && isOlder(endpoint.version)) {
     attempt.destroy();
     try {
       process.kill(endpoint.process); // left from before an update

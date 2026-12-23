@@ -30,6 +30,8 @@ let layout;
 let wanted; // the session the user is opening, and who does not have it
 let hidden = true; // the whole window
 let pointed = []; // on a Mac, the elements under the pointer
+let openedAt = 0;
+let clickedAt = 0; // anywhere on the screen, as far as is known
 
 const keyOf = ({ host, id }) => JSON.stringify([host, id]);
 const sessionOf = ({ host, sessionId }) => JSON.stringify([host, sessionId]);
@@ -102,7 +104,8 @@ function receive(message) {
   if (onScreen(message)) update();
   else {
     ring(message.type !== 'finished');
-    open().then(() => element.scrollIntoView({ block: 'nearest' }));
+    // Not while the user reads there: Allow would come to where another line was.
+    open().then(() => panel.matches(':hover, .hover') || element.scrollIntoView({ block: 'nearest' }));
   }
 }
 
@@ -153,9 +156,9 @@ function openButton(key, keep) {
 
 // What VS Code cannot open: threads of the Codex desktop app, and this PC's plain terminals.
 function openInApp({ host, sessionId, name }) {
-  wanted = { session: sessionOf({ host, sessionId }), name, without: new Set() };
   const session = [...reports.values()].filter((r) => r.host === host).flatMap((r) => r.sessions)
     .find((s) => s.sessionId === sessionId && s.pid); // a window with an older extension reports no process
+  wanted = { session: sessionOf({ host, sessionId }), name, without: new Set(session ? [] : ['terminal']) };
   if (session?.app === 'desktop') invoke('open_codex_thread', { id: sessionId });
   else if (session && host === localHost) {
     invoke('raise_terminal', { process: session.pid, name: session.name }).then((raised) => raised || notHere({ host, sessionId }, 'terminal'));
@@ -172,7 +175,7 @@ function notHere(message, where) {
   notice.textContent = `“${wanted.name}” is not open in any window here. Its window may have been closed, or it is open on another computer.`;
   notice.hidden = false;
   wanted = undefined;
-  open();
+  open().then(() => notice.scrollIntoView());
 }
 
 function finished(key, message) {
@@ -226,7 +229,7 @@ async function reply(key, message, keep = false) {
   if (!delivered && message.type !== 'dismiss') {
     element.querySelector('.error')?.remove();
     element.append(el('p', { className: 'error', textContent: 'VS Code is not connected. Answer in the terminal.' }));
-    update();
+    update().then(() => element.lastChild.scrollIntoView({ block: 'center' }));
   } else if (!keep) {
     remove(key);
   }
@@ -240,6 +243,7 @@ function remove(key) {
 }
 
 function open() {
+  if (hidden) openedAt = performance.now();
   folded = false;
   startCountdown();
   return update();
@@ -313,7 +317,13 @@ function update() {
 
 // Does by hand what the browser does elsewhere: a Mac tells a page about the pointer only while its window has the focus.
 async function followPointer() {
-  const at = hidden ? null : await invoke('pointer');
+  const { at, onIcon, clicked } = (!hidden && (await invoke('pointer'))) || {};
+  const last = performance.now() - clicked * 1000;
+  if (last > clickedAt + 100) { // a new click, and not one on the page
+    clickedAt = last;
+    // As with a menu, a click elsewhere closes it. A card that came by itself stays long enough to be seen.
+    if (!at && !onIcon && last > openedAt + (expanded ? 0 : 1000)) fold();
+  }
   const now = [];
   for (let node = at && document.elementFromPoint(...at); node; node = node.parentElement) now.push(node);
   for (const node of pointed) node.classList.toggle('hover', now.includes(node));
@@ -326,7 +336,10 @@ async function followPointer() {
 // Pointing at the cards stops the countdown. Leaving starts it again from the beginning.
 document.addEventListener('mousemove', () => clearTimeout(timer));
 document.documentElement.addEventListener('mouseleave', () => folded || startCountdown());
-if (MAC) setInterval(followPointer, 100);
+if (MAC) {
+  setInterval(followPointer, 100);
+  document.addEventListener('mousedown', () => (clickedAt = performance.now()), true); // the page may shrink away from it
+}
 tab.onclick = showEverything;
 document.getElementById('hide').onclick = () => {
   clearTimeout(timer);
@@ -341,6 +354,8 @@ if (!MAC) setInterval(async () => { // a Mac does not tell other programs' title
     .find(({ name }) => title.endsWith(` ${name}`) && title.length <= name.length + 3);
   const next = session && sessionOf({ host: localHost, ...session });
   if (viewing.get('foreground') !== next) look({ type: 'viewing', connection: 'foreground', host: localHost, sessionId: session?.sessionId });
+  // Some agents ask by themselves only once the card lets go.
+  for (const [key, { message }] of cards) if (message.held && sessionOf(message) === next) reply(key, { type: 'dismiss' });
 }, 1000);
 
 
