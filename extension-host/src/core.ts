@@ -7,7 +7,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import type { Agent, Card, HostMessage, SessionReport, ToHost } from '../../messages';
 
-export const BASE = path.join(os.homedir(), '.agent-notifier');
+export const BASE = path.join(os.homedir(), '.beekeeper');
 export const HOST = hostName();
 export const ITEMS = path.join(BASE, 'items'); // <id>.json from a hook, <id>.answer for it
 export const PROMPTED = path.join(BASE, 'prompted'); // <session id>, touched when the user sends a prompt

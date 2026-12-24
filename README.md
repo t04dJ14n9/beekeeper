@@ -109,11 +109,11 @@ The hooks go into Claude's settings, and into those of Codex and Cursor if `~/.c
 ```json
 {
   "hooks": {
-    "Stop": [{ "hooks": [{ "type": "command", "command": "\"$HOME/.agent-notifier/hook\"", "timeout": 10 }] }],
-    "StopFailure": [{ "hooks": [{ "type": "command", "command": "\"$HOME/.agent-notifier/hook\"", "timeout": 10 }] }],
-    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "\"$HOME/.agent-notifier/hook\"", "timeout": 10 }] }],
-    "SessionEnd": [{ "hooks": [{ "type": "command", "command": "\"$HOME/.agent-notifier/hook\"", "timeout": 10 }] }],
-    "PermissionRequest": [{ "hooks": [{ "type": "command", "command": "\"$HOME/.agent-notifier/hook\"", "timeout": 86400 }] }]
+    "Stop": [{ "hooks": [{ "type": "command", "command": "\"$HOME/.beekeeper/hook\"", "timeout": 10 }] }],
+    "StopFailure": [{ "hooks": [{ "type": "command", "command": "\"$HOME/.beekeeper/hook\"", "timeout": 10 }] }],
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "\"$HOME/.beekeeper/hook\"", "timeout": 10 }] }],
+    "SessionEnd": [{ "hooks": [{ "type": "command", "command": "\"$HOME/.beekeeper/hook\"", "timeout": 10 }] }],
+    "PermissionRequest": [{ "hooks": [{ "type": "command", "command": "\"$HOME/.beekeeper/hook\"", "timeout": 86400 }] }]
   }
 }
 ```
@@ -122,11 +122,13 @@ Sessions started before the hooks were added appear in the list but send no card
 
 After an update from 0.6 or older, add the hooks once more, on this computer and in a window of each SSH host. Claude has a new one, for a turn that ends in an API error or a usage limit.
 
+Up to 0.7.0 the hooks were in `~/.agent-notifier`. Those entries keep working. Adding the hooks once more changes them to `~/.beekeeper`, and Codex then asks you to review them again.
+
 ## Uninstall
 
-Uninstall the extension and restart VS Code: it then removes its hooks from this computer. On each SSH host, uninstall **Beekeeper (host)**, run **Remote-SSH: Kill VS Code Server on Host...** and connect once more. Afterwards you can delete `~/.agent-notifier`.
+Uninstall the extension and restart VS Code: it then removes its hooks from this computer. On each SSH host, uninstall **Beekeeper (host)**, run **Remote-SSH: Kill VS Code Server on Host...** and connect once more. Afterwards you can delete `~/.beekeeper`, and `~/.agent-notifier` from before 0.7.1.
 
-To do it by hand, or if you only disable the extension, delete the entries whose command contains `.agent-notifier/hook` from `~/.claude/settings.json`, `~/.codex/hooks.json` and `~/.cursor/hooks.json`.
+To do it by hand, or if you only disable the extension, delete the entries whose command contains `.beekeeper/hook`, or `.agent-notifier/hook` from before 0.7.1, from `~/.claude/settings.json`, `~/.codex/hooks.json` and `~/.cursor/hooks.json`.
 
 For the standalone version, turn off **Start at login**, quit it, and delete the entries by hand.
 

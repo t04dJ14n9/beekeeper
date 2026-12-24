@@ -16,13 +16,14 @@ const CODEX_EVENTS = { ...COMMON_EVENTS, SessionStart: 10, SessionEnd: 3, Interr
 const CURSOR_EVENTS = ['sessionStart', 'beforeSubmitPrompt', 'afterAgentResponse', 'stop', 'sessionEnd'];
 
 const windows = process.platform === 'win32';
+const OLD_BASE = path.join(os.homedir(), '.agent-notifier'); // the folder up to 0.7.0
 
 /** What the hooks run. Its path never changes, while VS Code's own Node.js moves with every update. */
-function writeLauncher(): void {
+function writeLauncher(folder: string): void {
   const node = process.execPath;
   if (windows) {
     // An installed Node.js comes first here, since a waiting hook would keep Code.exe in use during an update.
-    fs.writeFileSync(path.join(core.BASE, 'hook.cmd'), [
+    fs.writeFileSync(path.join(folder, 'hook.cmd'), [
       '@echo off',
       'cd /d "%~dp0"', // the agent's folder may hold a node.exe of its own
       'for %%N in (node.exe) do if not "%%~$PATH:N"=="" (',
@@ -36,7 +37,7 @@ function writeLauncher(): void {
     ].join('\r\n'));
     return;
   }
-  const launcher = path.join(core.BASE, 'hook');
+  const launcher = path.join(folder, 'hook');
   fs.writeFileSync(`${launcher}.${process.pid}`, `#!/bin/sh
 cd "\${0%/*}" || exit 0
 node='${node.replace(/'/g, "'\\''")}'
@@ -46,11 +47,19 @@ ELECTRON_RUN_AS_NODE=1 exec "$node" ./hook.js "$@"
   fs.renameSync(`${launcher}.${process.pid}`, launcher); // a hook may be starting right now
 }
 
+/** Also keeps the old folder's hook working: settings, sessions already running and hooks trusted in Codex still call it. */
+function writeLaunchers(): void {
+  writeLauncher(core.BASE);
+  if (!fs.existsSync(OLD_BASE)) return;
+  fs.writeFileSync(path.join(OLD_BASE, 'hook.js'), "try { require('../.beekeeper/hook.js'); } catch {}\n");
+  writeLauncher(OLD_BASE);
+}
+
 /** Puts what the hooks run in a stable place, since the extension's own folder changes with each version. */
 export function writeScripts(): void {
   core.prepare();
   for (const name of ['core.js', 'hook.js']) fs.copyFileSync(path.join(__dirname, name), path.join(core.BASE, name));
-  writeLauncher();
+  writeLaunchers();
 }
 
 /** Forward slashes work in Git Bash, cmd and PowerShell alike. PowerShell cannot run a quoted path. */
@@ -70,7 +79,9 @@ export function hookFiles(): [file: string, events: Events, argument: string][] 
   return files;
 }
 
-const isOurs = (hook: Hook) => /[\\/]\.agent-notifier[\\/]hook\b/.test(hook.command); // also as added by earlier versions
+const OURS = /[\\/]\.(beekeeper|agent-notifier)[\\/]hook\b/; // also as added by earlier versions
+const isOurs = (hook: Hook) => OURS.test(hook.command);
+const isOld = (hook: Hook) => isOurs(hook) && hook.command.includes('.agent-notifier');
 
 function addHooks(file: string, events: Events, argument: string): void {
   const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '{}';
@@ -81,10 +92,12 @@ function addHooks(file: string, events: Events, argument: string): void {
   if (Array.isArray(events)) { // Cursor: no groups, unlike the other two
     for (const event of events) {
       const hooks: Hook[] = (settings.hooks[event] ??= []);
+      for (const hook of hooks.filter(isOld)) hook.command = command;
       if (!hooks.some(isOurs)) hooks.push({ command, timeout: 10 });
     }
   } else for (const [event, timeout] of Object.entries(events)) {
     const groups: Group[] = (settings.hooks[event] ??= []);
+    for (const hook of groups.flatMap((group) => group.hooks ?? []).filter(isOld)) hook.command = command;
     if (groups.some((group) => group.hooks?.some(isOurs))) continue;
     const hook: Hook = { type: 'command', command, timeout };
     // Codex shows this instead of its own prompt while the hook waits.
@@ -92,7 +105,7 @@ function addHooks(file: string, events: Events, argument: string): void {
     groups.push({ hooks: [hook] });
   }
   // Keep the backup from before our hooks when more are added later.
-  if (text !== '{}' && !text.includes('.agent-notifier')) fs.writeFileSync(`${file}.beekeeper-backup`, text, { mode: 0o600 });
+  if (text !== '{}' && !OURS.test(text)) fs.writeFileSync(`${file}.beekeeper-backup`, text, { mode: 0o600 });
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify(settings, null, 2) + '\n', { mode: 0o600 });
 }
@@ -133,13 +146,13 @@ if (require.main === module && process.argv.includes('remove')) removeAllHooks()
 else if (require.main === module) {
   const [, , action, widget] = process.argv;
   core.prepare();
-  writeLauncher();
+  writeLaunchers();
   core.writeAtomically(path.join(core.BASE, 'widget.json'), { path: widget, node: process.execPath });
   if (action === 'add') console.log(addAllHooks());
   // Prints the files that lack a hook of ours, all of them or one that is new in this version.
   else for (const [file, events] of hookFiles()) {
     const hooks = core.readJson<{ hooks?: Record<string, unknown> }>(file)?.hooks;
     const names = Array.isArray(events) ? events : Object.keys(events);
-    if (names.some((event) => !JSON.stringify(hooks?.[event] ?? '').includes('.agent-notifier'))) console.log(file);
+    if (names.some((event) => !OURS.test(JSON.stringify(hooks?.[event] ?? '')))) console.log(file);
   }
 }

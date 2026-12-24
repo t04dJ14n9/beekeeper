@@ -183,7 +183,7 @@ mod standalone {
     /// Where Node.js sees the home folder too.
     pub fn folder() -> Option<std::path::PathBuf> {
         let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })?;
-        Some(std::path::Path::new(&home).join(".agent-notifier"))
+        Some(std::path::Path::new(&home).join(".beekeeper"))
     }
 
     pub fn write_scripts() -> Option<()> {
@@ -196,7 +196,7 @@ mod standalone {
     }
 
     /// Runs install.js. The error is what to show the user.
-    fn install(action: &str) -> Result<String, String> {
+    pub fn install(action: &str) -> Result<String, String> {
         let script = folder().ok_or("No home folder")?.join("install.js");
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
         let output = run_node(|command| command.arg(&script).arg(action).arg(&exe).output())
@@ -812,7 +812,9 @@ fn main() {
             let handle = app.handle().clone();
             if standalone::is_on() {
                 standalone::write_scripts();
-                if !std::env::args().any(|arg| arg == "--login") {
+                if std::env::args().any(|arg| arg == "--login") {
+                    thread::spawn(|| standalone::install("check")); // asks nothing, but renews what the hooks run
+                } else {
                     thread::spawn(move || standalone::offer_hooks(false));
                 }
             } else {

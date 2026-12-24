@@ -44,9 +44,9 @@ The widget runs on Windows (x64) and on Macs with Apple silicon and macOS 14.5 o
 
 ## Uninstall
 
-Uninstall the extension and restart VS Code: it then removes its hooks from this computer. On each SSH host, uninstall **Beekeeper (host)**, run **Remote-SSH: Kill VS Code Server on Host...** and connect once more. Afterwards you can delete `~/.agent-notifier`.
+Uninstall the extension and restart VS Code: it then removes its hooks from this computer. On each SSH host, uninstall **Beekeeper (host)**, run **Remote-SSH: Kill VS Code Server on Host...** and connect once more. Afterwards you can delete `~/.beekeeper`, and `~/.agent-notifier` from before 0.7.1.
 
-To do it by hand, or if you only disable the extension, delete the entries whose command contains `.agent-notifier/hook` from `~/.claude/settings.json`, `~/.codex/hooks.json` and `~/.cursor/hooks.json`.
+To do it by hand, or if you only disable the extension, delete the entries whose command contains `.beekeeper/hook`, or `.agent-notifier/hook` from before 0.7.1, from `~/.claude/settings.json`, `~/.codex/hooks.json` and `~/.cursor/hooks.json`.
 
 ## Privacy
 

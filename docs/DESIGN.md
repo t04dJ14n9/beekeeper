@@ -10,13 +10,13 @@ One extension runs on only one side of an SSH connection, so there are two halve
 graph LR
   subgraph Linux host
     A[Claude Code] --> H[hook.js]
-    H <--> F[Files in ~/.agent-notifier]
+    H <--> F[Files in ~/.beekeeper]
     F <--> R[Host extension]
   end
   subgraph Your PC or Mac
     U[Local extension] <--> W[Widget]
     W <--> S[standalone.js]
-    S <--> G[Files in ~/.agent-notifier]
+    S <--> G[Files in ~/.beekeeper]
     G <--> K[hook.js]
     K --- C[Claude Code]
   end
@@ -88,22 +88,23 @@ For a plain terminal, the widget compares the title of the foreground window wit
 
 ### Local and remote together
 
-`host` tells machines apart. It must not change while programs run, so a Mac uses its `LocalHostName`, and keeps the first one in `~/.agent-notifier/host-<id of the Mac>`: the usual host name changes with the network. WSL adds `(WSL)`, since it has the name of its PC. Several hosts may share one home folder, so each leaves the files of the others alone. In a local window the host half runs on the user's computer, inside the local extension and next to `standalone.js`. Both report the same items, and the widget ignores repeats.
+`host` tells machines apart. It must not change while programs run, so a Mac uses its `LocalHostName`, and keeps the first one in `~/.beekeeper/host-<id of the Mac>`: the usual host name changes with the network. WSL adds `(WSL)`, since it has the name of its PC. Several hosts may share one home folder, so each leaves the files of the others alone. In a local window the host half runs on the user's computer, inside the local extension and next to `standalone.js`. Both report the same items, and the widget ignores repeats.
 
 ### Standalone
 
-`Beekeeper.exe` is the same program as the widget in the extension. Without `--on-demand` it runs on its own: it stays in the tray, writes the scripts built into it to `~/.agent-notifier`, and offers to add the hooks. The extension and the hooks pass `--on-demand`, and that copy exits 15 seconds after nothing needs it. Only one widget runs at a time. **`extension-host/install.js`** adds the hooks for both.
+`Beekeeper.exe` is the same program as the widget in the extension. Without `--on-demand` it runs on its own: it stays in the tray, writes the scripts built into it to `~/.beekeeper`, and offers to add the hooks. The extension and the hooks pass `--on-demand`, and that copy exits 15 seconds after nothing needs it. Only one widget runs at a time. **`extension-host/install.js`** adds the hooks for both.
 
 ### Windows tray icon
 
 - The cards open at the icon. With `foldTo` set to `edge` they open at the edge of the screen, next to the tab.
-- Windows gives the icon's place as if the taskbar were showing, even while it is hidden automatically. For an icon that is switched off or behind the ^ button it gives a wider place in the tray, not an error.
+- While a taskbar that hides automatically is out of sight, Windows gives the icon's place just below the screen. The cards open where they would if it were showing, so it never covers them.
+- For an icon that is switched off or behind the ^ button it gives a wider place in the tray, not an error.
 - Windows puts a new icon behind the ^ button. The widget sets `IsPromoted` on its own entry in `HKCU\Control Panel\NotifyIconSettings`, unless the user has chosen already.
 - Read `ExecutablePath` of each entry there. Don't search with `reg query /s /f`: it also searches the pictures, and one of 13 MB kept it busy for over 90 minutes.
 
 ### Node.js
 
-The hooks run `~/.agent-notifier/hook` (`hook.cmd` on Windows). Each start of the host extension rewrites this launcher, because VS Code's own Node.js moves with every update, and Codex distrusts a hook whose command changes. The folder keeps its old name for the same reason.
+The hooks run `~/.beekeeper/hook` (`hook.cmd` on Windows). Each start of the host extension rewrites this launcher, because VS Code's own Node.js moves with every update, and Codex distrusts a hook whose command changes. Up to 0.7.0 the folder was `~/.agent-notifier`. Where that exists, its `hook.js` only loads the new one, and its launcher is rewritten too, so old settings, running sessions and hooks trusted in Codex keep working. Only adding the hooks again changes their command. The widget's own folder, `%LOCALAPPDATA%\agent-notifier`, keeps its name: an extension from before an update looks for the running widget there.
 
 - **Linux:** VS Code's Node.js first, then one on `PATH`.
 - **Windows:** one on `PATH` first, then `Code.exe` with `ELECTRON_RUN_AS_NODE`. A waiting hook would otherwise keep `Code.exe` in use during a VS Code update. The widget starts `standalone.js` the same way.
@@ -116,7 +117,7 @@ An answer can approve a shell command, so treat this channel as sensitive.
 
 - Listen on `127.0.0.1` only, on a random port, or use a named pipe limited to the current user.
 - Require a random token before accepting any message. Keep it in a file only the user can read.
-- Create `~/.agent-notifier` with mode 0700. Write files atomically (temporary file, then rename).
+- Create `~/.beekeeper` with mode 0700. Write files atomically (temporary file, then rename).
 - Render agent text as text, never as HTML. Results, plans and questions are Markdown: `marked` only splits them into tokens, and `markdown.js` makes the elements. HTML, comments and pictures show as they were written, and the address of a web link is shown. Commands and other requests stay exactly as they are.
 - If the widget, extension or connection is missing, the hook exits at once with no output. Claude then asks in the terminal as usual.
 - Never approve anything on a timer. Folding a card is not an answer.
@@ -178,7 +179,7 @@ Tested with Codex 0.180.0 on Linux, and with the Codex in the VS Code extension 
 - **Codex shows its own prompt only after the `PermissionRequest` hook ends.** So the hook holds the request only until the user answers in the widget, dismisses the card, clicks Open, or looks at the session. The panel can show any thread, so being in its VS Code window counts as looking. After looking, the card stays with only Open, until the transcript grows.
 - For the desktop app nothing is held, since we cannot tell when the user looks at it.
 - `PermissionRequest` also fires when `approvals_reviewer` is `auto_review`. The hook reads that from the transcript and does nothing.
-- Codex has no file of running sessions. The hook keeps `~/.agent-notifier/agents/<session id>.json` with the pid of the Codex process.
+- Codex has no file of running sessions. The hook keeps `~/.beekeeper/agents/<session id>.json` with the pid of the Codex process.
 - The first line of the transcript says who started the thread. Threads from `codex exec`, other programs and subagents are ignored.
 - No hook fires for Codex's multiple-choice questions, so they raise no card.
 

@@ -42,7 +42,7 @@ const idle = () => start(process.execPath, ['-e', 'setTimeout(() => {}, 60_000)'
 class Home {
   constructor() {
     this.path = fs.mkdtempSync(path.join(root, 'home-'));
-    this.base = path.join(this.path, '.agent-notifier');
+    this.base = path.join(this.path, '.beekeeper');
     for (const dir of ['.claude/sessions', '.codex', '.cursor']) fs.mkdirSync(path.join(this.path, dir), { recursive: true });
     this.env = { ...process.env, HOME: this.path, USERPROFILE: this.path };
     for (const name of ['CLAUDE_CONFIG_DIR', 'CODEX_HOME']) delete this.env[name];
@@ -100,8 +100,8 @@ class Home {
   }
 
   /** Runs the hook with this input. `as` is the path of the program that seems to run it. */
-  hook(input, { env = this.env, as, argument } = {}) {
-    const launcher = path.join(this.base, WINDOWS ? 'hook.cmd' : 'hook');
+  hook(input, { env = this.env, as, argument, base = this.base } = {}) {
+    const launcher = path.join(base, WINDOWS ? 'hook.cmd' : 'hook');
     const args = argument ? [argument] : [];
     const parent = `const r = require('child_process').spawnSync(process.argv[1], process.argv.slice(2), { stdio: 'inherit' }); process.exit(r.status)`;
     const child = as
@@ -128,12 +128,36 @@ test('adding the hooks keeps the rest of the settings, and a second time changes
   const settings = JSON.parse(text);
   assert.equal(settings.model, 'x');
   assert.equal(settings.hooks.Stop[0].hooks[0].command, 'mine');
-  assert.match(settings.hooks.PermissionRequest[0].hooks[0].command, /\.agent-notifier\/hook/);
+  assert.match(settings.hooks.PermissionRequest[0].hooks[0].command, /\.beekeeper\/hook/);
   assert.ok(fs.existsSync(`${files[0]}.beekeeper-backup`));
   assert.equal(home.install('check').stdout, '');
   home.install('add');
   assert.equal(fs.readFileSync(files[0], 'utf8'), text);
-  assert.doesNotMatch(fs.readFileSync(`${files[0]}.beekeeper-backup`, 'utf8'), /agent-notifier/); // still the original
+  assert.doesNotMatch(fs.readFileSync(`${files[0]}.beekeeper-backup`, 'utf8'), /\.beekeeper/); // still the original
+});
+
+test('hooks from before the folder was renamed keep working, and adding the hooks updates them', async () => {
+  const home = new Home();
+  const old = home.file('.agent-notifier');
+  fs.mkdirSync(old);
+  fs.writeFileSync(path.join(old, 'hook.js'), 'throw new Error("the old hook")');
+  home.ready().claude();
+  await home.hook({ hook_event_name: 'Stop', last_assistant_message: 'All pass' }, { base: old }).done;
+  assert.equal(home.items()[0].text, 'All pass');
+
+  const files = [home.file('.claude', 'settings.json'), home.file('.codex', 'hooks.json'), home.file('.cursor', 'hooks.json')];
+  home.install('add');
+  const updated = files.map((file) => fs.readFileSync(file, 'utf8'));
+  for (const [i, file] of files.entries()) home.write(file, updated[i].replaceAll('.beekeeper', '.agent-notifier'));
+  assert.equal(home.install('check').stdout, ''); // they work, so nobody is asked
+  home.install('add');
+  assert.deepEqual(files.map((file) => fs.readFileSync(file, 'utf8')), updated);
+});
+
+test('no old folder is made', () => {
+  const home = new Home().ready();
+  home.install('add');
+  assert.ok(!fs.existsSync(home.file('.agent-notifier')));
 });
 
 test('uninstalling removes our hooks and nothing else', () => {

@@ -179,7 +179,7 @@ async function connect(): Promise<boolean> {
 
 /** Lets a hook on this PC start the widget when no VS Code is open, and the widget find VS Code's own Node.js. */
 async function tellHooks(): Promise<void> {
-  const base = path.join(os.homedir(), '.agent-notifier');
+  const base = path.join(os.homedir(), '.beekeeper');
   await mkdir(base, { recursive: true, mode: 0o700 });
   await writeFile(path.join(base, 'widget.json'), JSON.stringify({ path: widgetPath, node: process.execPath }));
 }
