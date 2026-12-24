@@ -19,7 +19,7 @@ body {
 button { padding: 0; color: inherit; background: none; border: 0; font: inherit; }
 
 #panel {
-  width: 348px;
+  width: var(--width);
   max-height: 100vh;
   overflow-y: auto;
   scrollbar-width: none;
@@ -56,7 +56,7 @@ button { padding: 0; color: inherit; background: none; border: 0; font: inherit;
 }
 .code { max-height: none; /* never hide a part of what is being allowed */ color: var(--text); font: 12px/1.5 "Cascadia Mono", Consolas, monospace; }
 
-.markdown { max-height: 240px; white-space: pre-line; }
+.markdown { max-height: var(--text-height, 240px); white-space: pre-line; }
 .plan { max-height: none; }
 .more { mask-image: linear-gradient(#000 calc(100% - 32px), transparent); }
 .markdown > :first-child { margin-top: 0; }
@@ -117,3 +117,15 @@ label:has(:checked)::after { visibility: visible; }
   font-size: 12px;
 }
 #hide:is(:hover, .hover) { color: var(--text); }
+
+/* To resize the panel. The end is the edge away from the icon: the top, or the bottom where the panel hangs from its icon. */
+.grip { position: fixed; touch-action: none; }
+.left, .right { top: 0; bottom: 0; width: 6px; cursor: ew-resize; }
+.left { left: 0; }
+.right { right: 0; }
+.end { top: 0; height: 6px; cursor: ns-resize; }
+.end:not(.left, .right) { left: 12px; right: 12px; }
+.end:is(.left, .right) { bottom: auto; width: 12px; height: 12px; }
+.end.left, .hangs .end.right { cursor: nwse-resize; }
+.end.right, .hangs .end.left { cursor: nesw-resize; }
+.hangs .end { top: auto; bottom: 0; }

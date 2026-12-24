@@ -1,5 +1,6 @@
 import { chime } from './chime.js';
 import { inline, markdown } from './markdown.js';
+import { AROUND_TEXT, resized, WIDTH } from './size.js';
 import { menuBarIcon, trayIcon } from './swarm.js';
 
 const { invoke } = window.__TAURI__.core;
@@ -9,6 +10,8 @@ const MAC = navigator.userAgent.includes('Macintosh'); // there everything folds
 const AGENTS = { codex: 'Codex · ', cursor: 'Cursor · ' }; // Claude goes without saying
 const config = { foldAfterSeconds: 10, sound: false };
 Object.assign(config, JSON.parse(localStorage.config ?? '{}')); // as last set, for when no VS Code is open to tell
+let size = JSON.parse(localStorage.size ?? 'null') ?? { width: WIDTH };
+let drag; // while the user resizes the panel
 let configured = false;
 let rangAt = -Infinity;
 const cards = new Map(); // key -> { message, element }
@@ -264,6 +267,7 @@ function fold() {
 
 function startCountdown() {
   clearTimeout(timer);
+  if (drag) return;
   timer = setTimeout(fold, config.foldAfterSeconds * 1000);
 }
 
@@ -291,6 +295,18 @@ function listSessions() {
   sessionList.replaceChildren(...(rows.length ? rows : [el('div', { className: 'empty', textContent: 'No sessions running' })]));
 }
 
+/** Shows the window in the size that its content needs. While the user drags one `side`, the other stays where it is. */
+async function fit(side) {
+  const { style, classList } = document.documentElement;
+  style.setProperty('--width', `${Math.min(size.width, screen.availWidth - 24)}px`);
+  if (size.height) style.setProperty('--text-height', `${size.height - AROUND_TEXT}px`);
+  const height = Math.min(content.offsetHeight + 2, size.height ?? Infinity); // and the panel's border
+  const [x, hangs] = await invoke('show', { width: panel.offsetWidth, height, side });
+  classList.toggle('hangs', hangs);
+  if (x !== place) movedAt = performance.now();
+  place = x;
+}
+
 function update() {
   for (const { message, element } of cards.values()) element.hidden = onScreen(message);
   const queue = [...cards.values()].filter(({ message }) => !onScreen(message));
@@ -301,13 +317,9 @@ function update() {
   sessionList.hidden = !expanded;
   if (expanded) listSessions();
   const hide = folded || (count === 0 && !expanded && notice.hidden);
-  const height = content.offsetHeight + 2; // and the panel's border
   hidden = hide;
-  const placed = hide ? invoke('hide') : invoke('show', { height }).then((x) => {
-    if (x !== place) movedAt = performance.now();
-    place = x;
-  });
-  const now = JSON.stringify([hide, height, queue.map(({ message }) => keyOf(message))]);
+  const placed = hide ? invoke('hide') : fit();
+  const now = JSON.stringify([hide, content.offsetHeight, queue.map(({ message }) => keyOf(message))]);
   if (now !== layout) movedAt = performance.now();
   layout = now;
 
@@ -348,6 +360,36 @@ document.getElementById('hide').onclick = () => {
   clearTimeout(timer);
   fold();
 };
+
+for (const grip of document.querySelectorAll('.grip')) {
+  const side = ['left', 'right'].find((name) => grip.classList.contains(name));
+  let fitting = false;
+  grip.onpointerdown = ({ button, pointerId, screenX, screenY }) => {
+    if (button !== 0) return;
+    grip.setPointerCapture(pointerId);
+    clearTimeout(timer);
+    drag = { x: screenX, y: screenY, from: { ...size, width: panel.offsetWidth, shown: panel.offsetHeight } };
+  };
+  grip.onpointermove = async ({ screenX, screenY }) => {
+    if (!drag || hidden) return;
+    const right = screenX - drag.x;
+    const down = screenY - drag.y;
+    const hangs = document.documentElement.classList.contains('hangs');
+    size = resized(drag.from, side ? (side === 'left' ? -right : right) : 0, grip.classList.contains('end') ? (hangs ? down : -down) : 0, screen);
+    if (fitting) return; // the pointer moves faster than the window. The last size is still used
+    fitting = true;
+    for (let done; done !== size && !hidden;) {
+      done = size;
+      await fit(side);
+    }
+    fitting = false;
+  };
+  grip.onlostpointercapture = ({ clientX, clientY }) => {
+    drag = undefined;
+    localStorage.size = JSON.stringify(size);
+    if (!document.elementFromPoint(clientX, clientY)) startCountdown();
+  };
+}
 
 // VS Code windows report what they show. A plain terminal can't, but Claude puts the session's name in its title.
 if (!MAC) setInterval(async () => { // a Mac does not tell other programs' titles

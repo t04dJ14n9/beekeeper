@@ -78,6 +78,14 @@ The widget keeps the queue: questions and permissions first, then finished sessi
 - A question for a viewed session is hidden, and comes back if the user looks away before answering.
 - A new result replaces the older one from the same session.
 
+### Size
+
+The user resizes the panel by its left and right sides and by the edge away from the icon. The page does this with pointer capture, not with the system's own resizing, which could take the focus. It keeps the size in `localStorage`.
+
+- The width is used as it is. The height is a limit, since a short card needs less. Long results grow and shrink with it.
+- Dragging a card that is already short never lowers the limit, or the next long card would be cut for no visible reason.
+- The side opposite the dragged one stays where it is until the panel hides. Next time it opens at the icon again.
+
 The host extension reports a session as viewed only when all of these hold. If unsure it reports none, since an extra card is better than a missed question.
 
 1. `window.state` has `focused`. It ignores `active`, which turns false after a minute without input: watching a long run is still viewing, and after a break the result is still on screen.
@@ -239,6 +247,7 @@ Checked with a real mouse: the icon opens and closes the list, one click on Allo
 Still open:
 
 - Allowing a real agent's command, real Codex and Cursor sessions, and monitors with different scales side by side.
+- Resizing the panel. The pointer may keep its usual shape at the edges, since the window never has the focus.
 - Hiding cards for a plain terminal on screen, which needs a permission from the user. Picking the window in terminals other than Terminal, and tmux outside VS Code.
 - Running without VS Code: the question about adding hooks and **Start at login** are Windows-only.
 - Macs with Intel, and a signed build.

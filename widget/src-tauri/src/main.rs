@@ -23,7 +23,6 @@ use tauri::{LogicalPosition, LogicalSize};
 #[cfg(not(target_os = "macos"))]
 use tauri::{PhysicalPosition, PhysicalRect, PhysicalSize};
 
-const PANEL_WIDTH: f64 = 348.0;
 /// Long enough for a VS Code window to reload.
 const EXIT_AFTER_SECONDS: u32 = 15;
 
@@ -39,7 +38,22 @@ struct Client {
 
 /// What the page last asked for, so it can be reapplied when the display scale changes.
 #[derive(Default)]
-struct View(Mutex<Option<f64>>);
+struct View(Mutex<Option<Panel>>);
+
+#[derive(Clone, Copy)]
+struct Panel {
+    /// In CSS pixels.
+    width: f64,
+    height: f64,
+    held: Option<Side>,
+}
+
+/// The side that stays where it is after the user has dragged the other one, in pixels, until the window hides.
+#[derive(Clone, Copy)]
+enum Side {
+    Left(i32),
+    Right(i32),
+}
 
 /// Starts listening. The page calls this once it can receive messages.
 #[tauri::command]
@@ -584,17 +598,28 @@ fn send(message: Value, clients: State<Clients>) -> bool {
     !clients.is_empty()
 }
 
-/// Shows the cards, and returns how far from the left. `height` is in CSS pixels.
+/// Shows the cards, and returns how far from the left, and whether they hang below the icon. `side` is the one that the
+/// user is dragging.
 #[tauri::command]
-fn show(window: WebviewWindow, view: State<View>, height: f64) -> tauri::Result<i32> {
-    *view.0.lock().unwrap() = Some(height);
-    let x = place(&window, height)?;
+fn show(window: WebviewWindow, view: State<View>, width: f64, height: f64, side: Option<&str>) -> tauri::Result<(i32, bool)> {
+    let left = window.outer_position()?.x;
+    let held = match side {
+        Some("left") => Some(Side::Right(left + window.outer_size()?.width as i32)),
+        Some(_) => Some(Side::Left(left)),
+        None => view.0.lock().unwrap().and_then(|panel| panel.held),
+    };
+    let panel = Panel { width, height, held };
+    *view.0.lock().unwrap() = Some(panel);
+    let placed = place(&window, panel)?;
     window.show()?;
-    Ok(x)
+    Ok(placed)
 }
 
 #[tauri::command]
-fn hide(window: WebviewWindow) -> tauri::Result<()> {
+fn hide(window: WebviewWindow, view: State<View>) -> tauri::Result<()> {
+    if let Some(panel) = view.0.lock().unwrap().as_mut() {
+        panel.held = None;
+    }
     window.hide()
 }
 
@@ -633,7 +658,7 @@ fn icon_area(app: &AppHandle) -> Option<(LogicalPosition<f64>, LogicalSize<f64>)
 
 /// Hangs the window from the menu bar icon, on the screen in use.
 #[cfg(target_os = "macos")]
-fn place(window: &WebviewWindow, height: f64) -> tauri::Result<i32> {
+fn place(window: &WebviewWindow, panel: Panel) -> tauri::Result<(i32, bool)> {
     const GAP: f64 = 6.0;
     /// Space between the panel and the edge of the screen.
     const MARGIN: f64 = 12.0;
@@ -643,43 +668,52 @@ fn place(window: &WebviewWindow, height: f64) -> tauri::Result<i32> {
     let under_icon = icon.and_then(|(right, y)| Some((window.monitor_from_point(right, y).ok()??, right)));
     // The menu bar hides icons it has no room for.
     let Some((monitor, right)) = under_icon.or(window.primary_monitor()?.map(|m| (m, f64::MAX))) else {
-        return Ok(0);
+        return Ok((0, true));
     };
     let scale = monitor.scale_factor();
     let area = monitor.work_area();
     let (left, top) = (area.position.x as f64 / scale, area.position.y as f64 / scale);
     let (width, limit) = (area.size.width as f64 / scale, area.size.height as f64 / scale * 0.8);
-    let x = (right - PANEL_WIDTH).clamp(left + MARGIN, left + width - PANEL_WIDTH - MARGIN);
+    let panel_width = panel.width.min(width - 2.0 * MARGIN);
+    let x = (right - panel_width).clamp(left + MARGIN, left + width - panel_width - MARGIN);
     // Once shown it stays put, since the icon shifts for a moment whenever its number changes.
     let position = if window.is_visible()? {
-        window.outer_position()?.to_logical(window.scale_factor()?)
+        let scale = window.scale_factor()?;
+        let mut position = window.outer_position()?.to_logical(scale);
+        match panel.held {
+            Some(Side::Left(left)) => position.x = left as f64 / scale,
+            Some(Side::Right(right)) => position.x = right as f64 / scale - panel_width,
+            None => {}
+        }
+        position
     } else {
         LogicalPosition::new(x, top + GAP)
     };
-    window.set_size(LogicalSize::new(PANEL_WIDTH, height.ceil().min(limit)))?;
+    window.set_size(LogicalSize::new(panel_width, panel.height.ceil().min(limit)))?;
     window.set_position(position)?; // last, since resizing a hidden window moves its top
-    Ok(position.x as i32)
+    Ok((position.x as i32, true))
 }
 
 /// Puts the window at the tray icon.
 #[cfg(not(target_os = "macos"))]
-fn place(window: &WebviewWindow, height: f64) -> tauri::Result<i32> {
+fn place(window: &WebviewWindow, Panel { width, height, held }: Panel) -> tauri::Result<(i32, bool)> {
     /// Space between the panel and the tray icon.
     const GAP: f64 = 4.0;
     let Some(monitor) = window.primary_monitor()? else {
-        return Ok(0);
+        return Ok((0, false));
     };
     let (area, scale) = (monitor.work_area(), monitor.scale_factor());
-    let width = (PANEL_WIDTH * scale).round() as u32;
+    let gap = (GAP * scale) as i32;
+    let width = ((width * scale).round() as u32).min(area.size.width - 2 * gap as u32);
     let height = ((height * scale).ceil() as u32).min(area.size.height * 4 / 5);
     let panel = PhysicalSize::new(width, height);
     let screen = PhysicalRect { position: *monitor.position(), size: *monitor.size() };
     let corner = PhysicalPosition::new(area.position.x + area.size.width as i32, area.position.y + area.size.height as i32);
     let icon = icon_area(window.app_handle())?.unwrap_or(PhysicalRect { position: corner, size: PhysicalSize::new(0, 0) });
-    let position = at_icon(icon, screen, *area, panel, (GAP * scale) as i32);
+    let position = at_icon(icon, held, screen, *area, panel, gap);
     window.set_position(position)?;
     window.set_size(panel)?;
-    Ok(position.x)
+    Ok((position.x, position.y > icon.position.y))
 }
 
 /// Where the tray icon is. Windows gives a wider place in the tray for an icon that is hidden or off.
@@ -691,18 +725,24 @@ fn icon_area(app: &AppHandle) -> tauri::Result<Option<PhysicalRect<i32, u32>>> {
     Ok(tray.rect()?.map(|icon| PhysicalRect { position: icon.position.to_physical(1.0), size: icon.size.to_physical(1.0) }))
 }
 
-/// Above the icon and centred on it, or below it if the taskbar is at the top. Never outside `area`. A taskbar that
-/// hides automatically counts as showing, so that it never covers the cards and they never move with it.
+/// Above the icon and centred on it unless a side is `held`, or below it if the taskbar is at the top. Never outside
+/// `area`. A taskbar that hides automatically counts as showing, so that it never covers the cards and they never move
+/// with it.
 #[cfg(not(target_os = "macos"))]
 fn at_icon(
     icon: PhysicalRect<i32, u32>,
+    held: Option<Side>,
     screen: PhysicalRect<i32, u32>,
     area: PhysicalRect<i32, u32>,
     panel: PhysicalSize<u32>,
     gap: i32,
 ) -> PhysicalPosition<i32> {
     let (width, height) = (panel.width as i32, panel.height as i32);
-    let x = icon.position.x + (icon.size.width as i32 - width) / 2;
+    let x = match held {
+        Some(Side::Left(left)) => left,
+        Some(Side::Right(right)) => right - width,
+        None => icon.position.x + (icon.size.width as i32 - width) / 2,
+    };
     let icon_height = icon.size.height as i32; // that of the taskbar
     let top = icon.position.y.min(screen.position.y + screen.size.height as i32 - icon_height).max(screen.position.y);
     let above = top - gap - height;
@@ -857,8 +897,8 @@ fn main() {
         .on_window_event(|window, event| {
             if let WindowEvent::ScaleFactorChanged { .. } = event {
                 let view = *window.state::<View>().0.lock().unwrap();
-                if let (Some(height), Some(window)) = (view, window.get_webview_window(window.label())) {
-                    let _ = place(&window, height);
+                if let (Some(panel), Some(window)) = (view, window.get_webview_window(window.label())) {
+                    let _ = place(&window, panel);
                 }
             }
         })
@@ -939,14 +979,19 @@ mod tests {
     #[test]
     fn cards_sit_at_the_tray_icon() {
         let screen = rect(0, 0, 3440, 1440);
-        let place = |icon| {
-            let PhysicalPosition { x, y } = at_icon(icon, screen, screen, PhysicalSize::new(522, 300), 6);
+        let place_held = |icon, held| {
+            let PhysicalPosition { x, y } = at_icon(icon, held, screen, screen, PhysicalSize::new(522, 300), 6);
             (x, y)
         };
+        let place = |icon| place_held(icon, None);
         assert_eq!(place(rect(3011, 1356, 36, 84)), (2768, 1050)); // centred on the icon, just above it
         assert_eq!(place(rect(3400, 1356, 36, 84)), (2912, 1050)); // pushed in from the right edge
         assert_eq!(place(rect(3011, 0, 36, 84)), (2768, 90)); // the taskbar is at the top
         assert_eq!(place(rect(3011, 1438, 36, 84)), (2768, 1050)); // the taskbar has slid out of sight, at the bottom
         assert_eq!(place(rect(3011, -82, 36, 84)), (2768, 90)); // and at the top
+        let icon = rect(3011, 1356, 36, 84);
+        assert_eq!(place_held(icon, Some(Side::Right(3200))), (2678, 1050)); // the user dragged the left side
+        assert_eq!(place_held(icon, Some(Side::Left(2800))), (2800, 1050)); // and the right one
+        assert_eq!(place_held(icon, Some(Side::Right(400))), (6, 1050)); // never outside the screen
     }
 }
