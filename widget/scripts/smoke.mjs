@@ -32,7 +32,7 @@ try {
   const from = { host: 'smoke', sessionId: 's', project: 'demo', title: 'Smoke test' };
   for (const message of [
     { type: 'hello', token },
-    { type: 'config', foldAfterSeconds: 10, edge: 'right', foldTo: 'both', sound: false },
+    { type: 'config', foldAfterSeconds: 10, sound: false },
     { type: 'sessions', host: 'smoke', sessions: [{ sessionId: 's', name: 'Smoke test', project: 'demo', status: 'busy', pid: 1 }] },
     { type: 'finished', ...from, id: '1', text: '# Done\n\n- **12** `tests`\n\n| a | b |\n|---|---|\n| 1 | 2 |' },
     { type: 'permission', ...from, id: '2', tool: 'Bash', detail: 'echo hello' },

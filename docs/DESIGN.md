@@ -35,7 +35,7 @@ graph LR
 
 ```jsonc
 // to the widget
-{"type":"config","foldAfterSeconds":10,"edge":"right","foldTo":"tray","sound":false}   // edge | tray | both
+{"type":"config","foldAfterSeconds":10,"sound":false}
 {"type":"finished","id":"…","host":"…","sessionId":"…","project":"…","title":"…","text":"…"}
 {"type":"question","id":"…","host":"…","sessionId":"…","project":"…","questions":[/* Claude's questions array */]}
 {"type":"permission","id":"…","host":"…","sessionId":"…","project":"…","tool":"Bash","detail":"touch a.txt"}
@@ -96,7 +96,7 @@ For a plain terminal, the widget compares the title of the foreground window wit
 
 ### Windows tray icon
 
-- The cards open at the icon. With `foldTo` set to `edge` they open at the edge of the screen, next to the tab.
+- The cards open above the icon and fold into it. Up to 0.7.1 they could also fold to a tab at the edge of the screen.
 - While a taskbar that hides automatically is out of sight, Windows gives the icon's place just below the screen. The cards open where they would if it were showing, so it never covers them.
 - For an icon that is switched off or behind the ^ button it gives a wider place in the tray, not an error.
 - Windows puts a new icon behind the ^ button. The widget sets `IsPromoted` on its own entry in `HKCU\Control Panel\NotifyIconSettings`, unless the user has chosen already.
@@ -223,7 +223,7 @@ Tested on 2026-12-23 with macOS 27.3 on Apple silicon, three displays and VS Cod
 
 How it differs from Windows:
 
-- The menu bar icon is the widget's only home. Cards hang from it, on the screen in use, and fold back into it, so `edge` and `foldTo` have no effect.
+- Cards hang from the menu bar icon, on the screen in use. On Windows they open on the primary monitor.
 - The icon is a template image, which macOS recolours to suit the menu bar, and the count is its title. While an agent waits, the bees are cut out of a solid tile. The Windows tray and the Marketplace show the same bees, white on a dark tile, and the tray has the count on them.
 - The widget is an accessory app: no Dock icon. This must be set before the app launches. Set in Tauri's `setup`, it came after the window was made, and cards did not show over full-screen apps.
 - Starting it, showing a card and clicking a card all leave the focus where it is. For the click that takes `_setPreventsActivation:`, an undocumented call, since only an `NSPanel` can do it officially and Tauri makes none. Should it go away, a click takes the focus.

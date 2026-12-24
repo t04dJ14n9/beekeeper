@@ -117,16 +117,3 @@ label:has(:checked)::after { visibility: visible; }
   font-size: 12px;
 }
 #hide:is(:hover, .hover) { color: var(--text); }
-
-#tab {
-  width: 32px;
-  height: 36px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-right: 0;
-  border-radius: 10px 0 0 10px;
-  font-size: 12px;
-  font-weight: 600;
-}
-#tab.waiting { color: var(--attention); }
-#tab.left { border-right: 1px solid var(--line); border-left: 0; border-radius: 0 10px 10px 0; }

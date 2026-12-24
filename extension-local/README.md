@@ -18,11 +18,7 @@ On a Mac the cards hang from the menu bar icon, and on Windows they open above t
 
 ![On a Mac, cards with a command and a formatted result under the menu bar icon, in light and dark](https://raw.githubusercontent.com/t04dJ14n9/beekeeper/main/docs/images/themes.png)
 
-On Windows, setting `beekeeper.foldTo` to `edge` keeps them at the edge of the screen instead:
-
-![Cards fold to the edge of the screen, and the list shows every session](https://raw.githubusercontent.com/t04dJ14n9/beekeeper/main/docs/images/sessions.gif)
-
-*The sessions are made up and the backgrounds drawn. The recordings show the widget on Windows.*
+*The sessions are made up and the backgrounds drawn. The recording shows the widget on Windows, from before its cards moved to the tray icon.*
 
 ## Get started
 

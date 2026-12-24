@@ -29,14 +29,6 @@
         "beekeeper.sound": {
           "type": "boolean", "default": false, "scope": "application",
           "description": "Play a short, soft sound when a card arrives: rising when an agent waits for you, falling when one has finished."
-        },
-        "beekeeper.edge": {
-          "type": "string", "enum": ["right", "left"], "default": "right", "scope": "application",
-          "description": "Windows: side of the screen for the folded tab, and for the cards when they fold only to it. On a Mac they hang from the menu bar icon."
-        },
-        "beekeeper.foldTo": {
-          "type": "string", "enum": ["tray", "edge", "both"], "default": "tray", "scope": "application",
-          "description": "Windows: where folded cards go, the tray icon, a tab at the edge of the screen, or both. The cards open at the tray icon, unless they fold only to the edge. On a Mac they always go to the menu bar icon."
         }
       }
     }

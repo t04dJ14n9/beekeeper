@@ -24,10 +24,6 @@ use tauri::{LogicalPosition, LogicalSize};
 use tauri::{PhysicalPosition, PhysicalRect, PhysicalSize};
 
 const PANEL_WIDTH: f64 = 348.0;
-#[cfg(not(target_os = "macos"))]
-const TAB_WIDTH: f64 = 32.0;
-/// Space between the panel and the edge of the screen.
-const MARGIN: f64 = 12.0;
 /// Long enough for a VS Code window to reload.
 const EXIT_AFTER_SECONDS: u32 = 15;
 
@@ -43,7 +39,7 @@ struct Client {
 
 /// What the page last asked for, so it can be reapplied when the display scale changes.
 #[derive(Default)]
-struct View(Mutex<Option<(bool, f64, bool, bool)>>);
+struct View(Mutex<Option<f64>>);
 
 /// Starts listening. The page calls this once it can receive messages.
 #[tauri::command]
@@ -588,11 +584,11 @@ fn send(message: Value, clients: State<Clients>) -> bool {
     !clients.is_empty()
 }
 
-/// Shows the cards or the edge tab, and returns how far from the left. `height` is in CSS pixels.
+/// Shows the cards, and returns how far from the left. `height` is in CSS pixels.
 #[tauri::command]
-fn show(window: WebviewWindow, view: State<View>, tab: bool, height: f64, left: bool, by_icon: bool) -> tauri::Result<i32> {
-    *view.0.lock().unwrap() = Some((tab, height, left, by_icon));
-    let x = place(&window, tab, height, left, by_icon)?;
+fn show(window: WebviewWindow, view: State<View>, height: f64) -> tauri::Result<i32> {
+    *view.0.lock().unwrap() = Some(height);
+    let x = place(&window, height)?;
     window.show()?;
     Ok(x)
 }
@@ -635,10 +631,12 @@ fn icon_area(app: &AppHandle) -> Option<(LogicalPosition<f64>, LogicalSize<f64>)
     Some((rect.position.to_logical(scale), rect.size.to_logical(scale)))
 }
 
-/// Hangs the window from the menu bar icon, on the screen in use. A Mac has no edge tab.
+/// Hangs the window from the menu bar icon, on the screen in use.
 #[cfg(target_os = "macos")]
-fn place(window: &WebviewWindow, _tab: bool, height: f64, _left: bool, _by_icon: bool) -> tauri::Result<i32> {
+fn place(window: &WebviewWindow, height: f64) -> tauri::Result<i32> {
     const GAP: f64 = 6.0;
+    /// Space between the panel and the edge of the screen.
+    const MARGIN: f64 = 12.0;
     // The right end of the icon: the left one moves with the number beside it.
     let icon = icon_area(window.app_handle()).map(|(position, size)| (position.x + size.width, position.y + size.height / 2.0));
     // On a Mac this takes points, not pixels.
@@ -663,28 +661,24 @@ fn place(window: &WebviewWindow, _tab: bool, height: f64, _left: bool, _by_icon:
     Ok(position.x as i32)
 }
 
-/// Puts the window at the tray icon, or against the edge of the primary monitor, centred vertically.
+/// Puts the window at the tray icon.
 #[cfg(not(target_os = "macos"))]
-fn place(window: &WebviewWindow, tab: bool, height: f64, left: bool, by_icon: bool) -> tauri::Result<i32> {
+fn place(window: &WebviewWindow, height: f64) -> tauri::Result<i32> {
     /// Space between the panel and the tray icon.
     const GAP: f64 = 4.0;
     let Some(monitor) = window.primary_monitor()? else {
         return Ok(0);
     };
     let (area, scale) = (monitor.work_area(), monitor.scale_factor());
-    let width = ((if tab { TAB_WIDTH } else { PANEL_WIDTH }) * scale).round() as u32;
+    let width = (PANEL_WIDTH * scale).round() as u32;
     let height = ((height * scale).ceil() as u32).min(area.size.height * 4 / 5);
-    let position = if let Some(icon) = if by_icon { icon_area(window.app_handle())? } else { None } {
-        let screen = PhysicalRect { position: *monitor.position(), size: *monitor.size() };
-        at_icon(icon, screen, *area, PhysicalSize::new(width, height), (GAP * scale) as i32)
-    } else {
-        let margin = if tab { 0 } else { (MARGIN * scale) as u32 };
-        let x = if left { margin } else { area.size.width - width - margin };
-        let y = (area.size.height - height) / 2;
-        PhysicalPosition::new(area.position.x + x as i32, area.position.y + y as i32)
-    };
+    let panel = PhysicalSize::new(width, height);
+    let screen = PhysicalRect { position: *monitor.position(), size: *monitor.size() };
+    let corner = PhysicalPosition::new(area.position.x + area.size.width as i32, area.position.y + area.size.height as i32);
+    let icon = icon_area(window.app_handle())?.unwrap_or(PhysicalRect { position: corner, size: PhysicalSize::new(0, 0) });
+    let position = at_icon(icon, screen, *area, panel, (GAP * scale) as i32);
     window.set_position(position)?;
-    window.set_size(PhysicalSize::new(width, height))?;
+    window.set_size(panel)?;
     Ok(position.x)
 }
 
@@ -753,13 +747,12 @@ fn pointer() {}
 
 /// The page draws the icon, because it already has fonts and a canvas.
 #[tauri::command]
-fn set_tray(app: AppHandle, visible: bool, rgba: Vec<u8>, size: u32, title: String, tooltip: String) -> tauri::Result<()> {
+fn set_tray(app: AppHandle, rgba: Vec<u8>, size: u32, title: String, tooltip: String) -> tauri::Result<()> {
     let tray = app.tray_by_id("tray").expect("created in setup");
     // A Mac recolours a template icon to suit the menu bar. Only a Mac shows the title, in the menu bar's own font.
     tray.set_icon_templated(Some(Image::new_owned(rgba, size, size)))?;
     tray.set_title(Some(title))?;
-    tray.set_tooltip(Some(tooltip))?;
-    tray.set_visible(visible)
+    tray.set_tooltip(Some(tooltip))
 }
 
 /// Exits once no VS Code window is connected and no local session runs, for a while.
@@ -864,10 +857,8 @@ fn main() {
         .on_window_event(|window, event| {
             if let WindowEvent::ScaleFactorChanged { .. } = event {
                 let view = *window.state::<View>().0.lock().unwrap();
-                if let (Some((tab, height, left, by_icon)), Some(window)) =
-                    (view, window.get_webview_window(window.label()))
-                {
-                    let _ = place(&window, tab, height, left, by_icon);
+                if let (Some(height), Some(window)) = (view, window.get_webview_window(window.label())) {
+                    let _ = place(&window, height);
                 }
             }
         })

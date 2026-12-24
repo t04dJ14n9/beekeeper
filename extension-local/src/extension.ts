@@ -265,6 +265,6 @@ function write(message: ToWidget): boolean {
 }
 
 function sendConfig(): void {
-  const { foldAfterSeconds, edge, foldTo, sound } = vscode.workspace.getConfiguration('beekeeper');
-  write({ type: 'config', foldAfterSeconds, edge, foldTo, sound });
+  const { foldAfterSeconds, sound } = vscode.workspace.getConfiguration('beekeeper');
+  write({ type: 'config', foldAfterSeconds, sound });
 }

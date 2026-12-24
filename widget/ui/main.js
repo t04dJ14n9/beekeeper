@@ -6,9 +6,8 @@ const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 
 const MAC = navigator.userAgent.includes('Macintosh'); // there everything folds into the menu bar icon
-const TAB_HEIGHT = 36;
 const AGENTS = { codex: 'Codex · ', cursor: 'Cursor · ' }; // Claude goes without saying
-const config = { foldAfterSeconds: 10, edge: 'right', foldTo: 'tray', sound: false };
+const config = { foldAfterSeconds: 10, sound: false };
 Object.assign(config, JSON.parse(localStorage.config ?? '{}')); // as last set, for when no VS Code is open to tell
 let configured = false;
 let rangAt = -Infinity;
@@ -19,7 +18,6 @@ const panel = document.getElementById('panel');
 const content = document.getElementById('content');
 const list = document.getElementById('queue');
 const sessionList = document.getElementById('sessions');
-const tab = document.getElementById('tab');
 const notice = document.getElementById('notice');
 let localHost; // this PC, once its own reporter has connected
 let expanded = false; // opened by the user, so list every session too
@@ -299,18 +297,13 @@ function update() {
   const count = queue.length;
   const waiting = queue.filter(({ message }) => message.type !== 'finished').length;
 
-  tab.hidden = !folded;
   panel.hidden = folded;
   sessionList.hidden = !expanded;
   if (expanded) listSessions();
-  tab.textContent = count;
-  tab.classList.toggle('waiting', waiting > 0);
-  tab.classList.toggle('left', config.edge === 'left');
-  const hide = folded ? count === 0 || MAC || config.foldTo === 'tray' : count === 0 && !expanded && notice.hidden;
-  const height = folded ? TAB_HEIGHT : content.offsetHeight + 2; // and the panel's border
+  const hide = folded || (count === 0 && !expanded && notice.hidden);
+  const height = content.offsetHeight + 2; // and the panel's border
   hidden = hide;
-  const byIcon = !folded && config.foldTo !== 'edge';
-  const placed = hide ? invoke('hide') : invoke('show', { tab: folded, height, left: config.edge === 'left', byIcon }).then((x) => {
+  const placed = hide ? invoke('hide') : invoke('show', { height }).then((x) => {
     if (x !== place) movedAt = performance.now();
     place = x;
   });
@@ -319,7 +312,6 @@ function update() {
   layout = now;
 
   invoke('set_tray', {
-    visible: MAC || config.foldTo !== 'edge',
     ...(MAC ? menuBarIcon(waiting > 0) : trayIcon(count, waiting > 0)),
     title: count ? String(count) : '',
     tooltip: `Beekeeper: ${waiting} waiting, ${count - waiting} finished`,
@@ -352,7 +344,6 @@ if (MAC) {
   setInterval(followPointer, 100);
   document.addEventListener('mousedown', () => (clickedAt = performance.now()), true); // the page may shrink away from it
 }
-tab.onclick = showEverything;
 document.getElementById('hide').onclick = () => {
   clearTimeout(timer);
   fold();
