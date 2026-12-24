@@ -675,7 +675,8 @@ fn place(window: &WebviewWindow, tab: bool, height: f64, left: bool, by_icon: bo
     let width = ((if tab { TAB_WIDTH } else { PANEL_WIDTH }) * scale).round() as u32;
     let height = ((height * scale).ceil() as u32).min(area.size.height * 4 / 5);
     let position = if let Some(icon) = if by_icon { icon_area(window.app_handle())? } else { None } {
-        at_icon(icon, *area, PhysicalSize::new(width, height), (GAP * scale) as i32)
+        let screen = PhysicalRect { position: *monitor.position(), size: *monitor.size() };
+        at_icon(icon, screen, *area, PhysicalSize::new(width, height), (GAP * scale) as i32)
     } else {
         let margin = if tab { 0 } else { (MARGIN * scale) as u32 };
         let x = if left { margin } else { area.size.width - width - margin };
@@ -696,13 +697,22 @@ fn icon_area(app: &AppHandle) -> tauri::Result<Option<PhysicalRect<i32, u32>>> {
     Ok(tray.rect()?.map(|icon| PhysicalRect { position: icon.position.to_physical(1.0), size: icon.size.to_physical(1.0) }))
 }
 
-/// Above the icon and centred on it, or below it if the taskbar is at the top. Never outside `area`.
+/// Above the icon and centred on it, or below it if the taskbar is at the top. Never outside `area`. A taskbar that
+/// hides automatically counts as showing, so that it never covers the cards and they never move with it.
 #[cfg(not(target_os = "macos"))]
-fn at_icon(icon: PhysicalRect<i32, u32>, area: PhysicalRect<i32, u32>, panel: PhysicalSize<u32>, gap: i32) -> PhysicalPosition<i32> {
+fn at_icon(
+    icon: PhysicalRect<i32, u32>,
+    screen: PhysicalRect<i32, u32>,
+    area: PhysicalRect<i32, u32>,
+    panel: PhysicalSize<u32>,
+    gap: i32,
+) -> PhysicalPosition<i32> {
     let (width, height) = (panel.width as i32, panel.height as i32);
     let x = icon.position.x + (icon.size.width as i32 - width) / 2;
-    let above = icon.position.y - gap - height;
-    let y = if above >= area.position.y { above } else { icon.position.y + icon.size.height as i32 + gap };
+    let icon_height = icon.size.height as i32; // that of the taskbar
+    let top = icon.position.y.min(screen.position.y + screen.size.height as i32 - icon_height).max(screen.position.y);
+    let above = top - gap - height;
+    let y = if above >= area.position.y { above } else { top + icon_height + gap };
     let last = |start: i32, length: u32, panel: i32| start + length as i32 - panel - gap;
     PhysicalPosition::new(
         x.clamp(area.position.x + gap, last(area.position.x, area.size.width, width)),
@@ -937,12 +947,13 @@ mod tests {
     fn cards_sit_at_the_tray_icon() {
         let screen = rect(0, 0, 3440, 1440);
         let place = |icon| {
-            let PhysicalPosition { x, y } = at_icon(icon, screen, PhysicalSize::new(522, 300), 6);
+            let PhysicalPosition { x, y } = at_icon(icon, screen, screen, PhysicalSize::new(522, 300), 6);
             (x, y)
         };
         assert_eq!(place(rect(3011, 1356, 36, 84)), (2768, 1050)); // centred on the icon, just above it
         assert_eq!(place(rect(3400, 1356, 36, 84)), (2912, 1050)); // pushed in from the right edge
         assert_eq!(place(rect(3011, 0, 36, 84)), (2768, 90)); // the taskbar is at the top
-        assert_eq!(place(rect(3011, 1438, 36, 84)), (2768, 1132)); // the taskbar has slid out of sight
+        assert_eq!(place(rect(3011, 1438, 36, 84)), (2768, 1050)); // the taskbar has slid out of sight, at the bottom
+        assert_eq!(place(rect(3011, -82, 36, 84)), (2768, 90)); // and at the top
     }
 }
