@@ -31,12 +31,21 @@ export function activate(context: vscode.ExtensionContext): void {
   const inEditor = (event: vscode.TextEditorSelectionChangeEvent) => {
     if (event.kind !== vscode.TextEditorSelectionChangeKind.Command) editorUsedAt = Date.now();
   };
+  // Choosing another tab moves no text cursor. These events also come when only a title changes.
+  const { tabGroups } = vscode.window;
+  let tab = tabGroups.activeTabGroup.activeTab;
+  const inTabs = () => {
+    if (tabGroups.activeTabGroup.activeTab !== tab) editorUsedAt = Date.now();
+    tab = tabGroups.activeTabGroup.activeTab;
+  };
   context.subscriptions.push(
     { dispose: () => clearInterval(timer) },
     vscode.commands.registerCommand('beekeeper.host.receive', receive),
     vscode.commands.registerCommand('beekeeper.installHooks', installHooks),
     vscode.commands.registerCommand('beekeeper.host.version', () => context.extension.packageJSON.version),
     vscode.window.onDidChangeTextEditorSelection(inEditor),
+    tabGroups.onDidChangeTabs(inTabs),
+    tabGroups.onDidChangeTabGroups(inTabs),
     vscode.window.onDidChangeActiveTerminal(() => (terminalUsedAt = Date.now())),
     vscode.window.onDidOpenTerminal(() => (terminalUsedAt = Date.now())),
   );

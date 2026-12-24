@@ -81,7 +81,7 @@ The widget keeps the queue: questions and permissions first, then finished sessi
 The host extension reports a session as viewed only when all of these hold. If unsure it reports none, since an extra card is better than a missed question.
 
 1. `window.state` has `focused`. It ignores `active`, which turns false after a minute without input: watching a long run is still viewing, and after a break the result is still on screen.
-2. The session runs in `window.activeTerminal`. VS Code keeps that set while the user types in a file, so typing in an editor cancels it, until the user switches terminals or prompts the session.
+2. The session runs in `window.activeTerminal`. VS Code keeps that set while the user types in a file, so typing in an editor or choosing another tab cancels it, until the user switches terminals or prompts the session.
 3. In tmux, its pane is the active one for that terminal's own client. The `focused` client flag is no help while `focus-events` is off: it is then always set.
 
 For a plain terminal, the widget compares the title of the foreground window with the names of the PC's sessions.
