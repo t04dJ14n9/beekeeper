@@ -7,7 +7,7 @@ An agent notifier to better swarm it: one small cross-platform widget for all yo
 ## What it does
 
 - **Answers from the card.** Allow or deny a command, or pick from a question's options. The card never takes your keyboard focus.
-- **Queues what you missed.** Requests come first, then finished sessions you have not looked at. Nothing pops up for a session already on your screen (on a Mac, only for sessions in VS Code so far).
+- **Queues what you missed.** Requests come first, then finished sessions you have not looked at. Nothing pops up for a session already on your screen (on a Mac, only for sessions in VS Code so far). While a preview, picture, settings or browser tab is active in VS Code, cards come anyway, since VS Code does not tell whether you are at the terminal.
 - **Lists every session.** Click the menu bar icon on a Mac. On Windows, click the tray icon. Or run **Beekeeper: Show Sessions** from the Command Palette.
 - **Goes there.** Click a session to bring up its VS Code terminal, tmux pane, chat, or tab in Windows Terminal or the Mac's Terminal. For other terminals on a Mac it brings up the app, not the exact window.
 - **Stays out of the way.** Cards fold after 10 seconds, or when you click Hide. On a Mac also when you click another window.

@@ -57,9 +57,10 @@ export function deactivate(): void {
 
 async function update(): Promise<void> {
   await reporter.tick();
-  const now = (await sessionOnScreen()) ?? null;
+  const onScreen = await sessionOnScreen();
+  await letCodexAsk(onScreen?.sessionId ?? null);
+  const now = onScreen?.sure ? onScreen.sessionId : null;
   if (now) core.removeFinished(now);
-  await letCodexAsk(now);
   if (now === viewing) return;
   if (await reporter.send({ type: 'viewing', host: core.HOST, sessionId: now })) viewing = now;
 }
@@ -81,20 +82,22 @@ function receive(message: ToHost): Promise<unknown> | undefined {
   }
 }
 
-/** The session the user is looking at in this window. Unsure means none: an extra card beats a missed one. */
-async function sessionOnScreen(): Promise<string | undefined> {
+/** The session the user is looking at in this window. If not sure, its cards still show: an extra card beats a missed one. */
+async function sessionOnScreen(): Promise<{ sessionId: string; sure: boolean } | undefined> {
   if (!vscode.window.state.focused) return undefined;
   const sessions = core.readSessions();
 
-  const input = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
+  const tab = vscode.window.tabGroups.activeTabGroup.activeTab;
+  const input = tab?.input;
   if (input instanceof vscode.TabInputWebview && /claude/i.test(input.viewType)) {
     const chats: Session[] = [];
     for (const s of sessions) if (s.entrypoint === 'claude-vscode' && (await parentsOf(s.pid)).includes(process.pid)) chats.push(s);
-    return chats.length === 1 ? chats[0].sessionId : undefined;
+    return chats.length === 1 ? { sessionId: chats[0].sessionId, sure: true } : undefined;
   }
 
   if (input instanceof vscode.TabInputCustom && input.uri.scheme === 'openai-codex') {
-    return sessions.find((s) => input.uri.path === `/local/${s.sessionId}`)?.sessionId;
+    const thread = sessions.find((s) => input.uri.path === `/local/${s.sessionId}`);
+    return thread && { sessionId: thread.sessionId, sure: true };
   }
 
   const terminal = vscode.window.activeTerminal;
@@ -103,7 +106,10 @@ async function sessionOnScreen(): Promise<string | undefined> {
   if (!session) return undefined;
   // VS Code keeps a terminal "active" while the user types in a file. Prompting the session proves otherwise.
   const usedAt = Math.max(terminalUsedAt, core.promptedAt(session.sessionId));
-  return input instanceof vscode.TabInputTerminal || usedAt >= editorUsedAt ? session.sessionId : undefined;
+  if (input instanceof vscode.TabInputTerminal) return { sessionId: session.sessionId, sure: true };
+  if (usedAt < editorUsedAt) return undefined;
+  // A click into a file moves its cursor. One into any other tab that is open already, such as a preview, goes unnoticed.
+  return { sessionId: session.sessionId, sure: !tab || input instanceof vscode.TabInputText || input instanceof vscode.TabInputTextDiff };
 }
 
 /** VS Code never answers for a restored terminal whose process is gone. */
