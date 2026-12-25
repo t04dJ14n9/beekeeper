@@ -77,7 +77,7 @@ The widget keeps the queue: questions and permissions first, then finished sessi
 - A finished session leaves the queue when it is viewed, opened or dismissed. If it finishes while viewed, it is not added.
 - A question for a viewed session is hidden, and comes back if the user looks away before answering.
 - A new result replaces the older one from the same session.
-- Its card also shows the user's last message on one line. Claude runs `UserPromptSubmit` for turns it starts by itself too, with a prompt such as `<task-notification>…`. The hook skips those: they are not the user's words, and do not show that the user is at the terminal.
+- Its card shows the session's name, the user's last message on one line, and the result. The name is the one that the agent gave the session, or else its first prompt. Claude runs `UserPromptSubmit` for turns it starts by itself too, with a prompt such as `<task-notification>…`. The hook skips those: they are not the user's words, and do not show that the user is at the terminal.
 
 ### Size
 
@@ -201,6 +201,7 @@ Tested with version 2026.12.15 on Linux, interactive mode only, with hooks in th
 
 - `afterAgentResponse` brings the text and `stop` ends the turn. They start 4 ms apart, so `stop` waits for the text.
 - `beforeShellExecution` runs for every command and holds it up, whether or not Cursor would ask. So there are no permission cards.
+- The CLI names a chat after its first prompt, in `~/.cursor/chats/<hash>/<session id>/meta.json`. In a test that took 1.6 s, so `stop` waits up to 2 s for it.
 - The Cursor editor runs the same hooks. The hook ignores it by looking for the CLI among its parent processes.
 
 ## Status

@@ -157,19 +157,22 @@ async function cursor(input: Input): Promise<void> {
   if (event === 'sessionEnd') return forget(sessionId);
   const statuses: Record<string, string | undefined> = { beforeSubmitPrompt: 'busy', stop: 'idle' };
   const status = statuses[event];
-  const session = await remember({
-    sessionId, cwd, agent: 'cursor', prompt: input.prompt, ...(status && { status }),
+  const update = () => remember({
+    sessionId, cwd, agent: 'cursor', name: chatTitle(sessionId), prompt: input.prompt, ...(status && { status }),
     // Only the CLI. Its launcher is the outermost of its processes. The editor runs the same hooks.
   }, event === 'sessionStart', (chain) => chain.reverse().find(({ program }) => /[\\/]cursor-agent([\\/]|$)|[\\/]agent$/.test(program)));
+  const session = await update();
   if (!session) return;
   if (event === 'beforeSubmitPrompt') {
     clear(sessionId);
     fs.rmSync(answer, { force: true });
   }
   if (event === 'stop') {
-    // Cursor starts this hook without waiting for the one that brings the text.
-    for (let i = 0; i < 20 && !fs.existsSync(answer); i++) await sleep(100);
-    finish(session, core.readJson<string>(answer));
+    const stoppedAt = Date.now();
+    // Cursor starts this hook without waiting for the one that brings the text, and may still be naming a new chat.
+    for (let i = 0; i < 20 && !(fs.existsSync(answer) && chatTitle(sessionId)); i++) await sleep(100);
+    if (core.promptedAt(sessionId) > stoppedAt) return; // the user went on meanwhile
+    finish((await update()) ?? session, core.readJson<string>(answer));
   }
 }
 
@@ -227,6 +230,16 @@ function threadName(id: string): string | undefined {
   if (!fs.existsSync(file)) return undefined;
   const line = fs.readFileSync(file, 'utf8').split('\n').reverse().find((l) => l.includes(id));
   return line && JSON.parse(line).thread_name;
+}
+
+/** The name Cursor's CLI gave the chat, a moment after its first prompt. Undocumented. */
+function chatTitle(id: string): string | undefined {
+  const chats = path.join(os.homedir(), '.cursor', 'chats'); // <hash of the folder>/<session id>
+  for (const folder of core.list(chats)) {
+    const title = core.readJson<{ title?: string }>(path.join(chats, folder, path.basename(id), 'meta.json'))?.title;
+    if (title) return title;
+  }
+  return undefined;
 }
 
 /** All that the user would allow, so that nothing is approved unseen. */

@@ -140,6 +140,8 @@ cd extension-local && npm run package   # builds the widget too
 cd ../widget/src-tauri && cargo test    # the widget's own tests, on Windows
 ```
 
+Install the package with `code --install-extension <file> --do-not-sync`. Otherwise Settings Sync soon puts back the version from the Marketplace.
+
 To try the widget with made-up events, start `widget/src-tauri/target/release/agent-notifier-widget --on-demand` (`.exe` on Windows) and run `npm run send` in `widget/` within 15 seconds. It exits 15 seconds after its last connection closes.
 
 See [docs/DESIGN.md](docs/DESIGN.md) for the design, and [docs/PUBLISHING.md](docs/PUBLISHING.md) for releases.

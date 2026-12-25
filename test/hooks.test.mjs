@@ -434,10 +434,21 @@ test('a finished Cursor CLI session leaves a card with its text', { skip: WINDOW
   await send('stop');
   const [card] = home.items();
   assert.deepEqual([card.title, card.prompt, card.text], ['Do it', 'Do it', 'Did it']);
+  const chat = home.file('.cursor', 'chats', 'hash', 's1');
+  fs.mkdirSync(chat, { recursive: true });
   await send('beforeSubmitPrompt', { prompt: 'Now this' });
   await send('afterAgentResponse', { text: 'Did this' });
-  await send('stop');
-  assert.deepEqual(home.items().map((c) => [c.title, c.prompt, c.text]), [['Do it', 'Now this', 'Did this']]);
+  const stopped = send('stop');
+  await sleep(500);
+  home.write(path.join(chat, 'meta.json'), { title: 'A name' }); // Cursor may be late with it
+  await stopped;
+  assert.deepEqual(home.items().map((c) => [c.title, c.prompt, c.text]), [['A name', 'Now this', 'Did this']]);
+  fs.rmSync(path.join(chat, 'meta.json'));
+  const late = send('stop');
+  await sleep(500);
+  await send('beforeSubmitPrompt', { prompt: 'And this' });
+  await late;
+  assert.deepEqual(home.items(), []); // the user went on before the card was ready
   await send('sessionEnd');
   assert.deepEqual(fs.readdirSync(path.join(home.base, 'prompted')), []);
 });
