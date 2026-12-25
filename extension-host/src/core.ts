@@ -10,7 +10,7 @@ import type { Agent, Card, HostMessage, SessionReport, ToHost } from '../../mess
 export const BASE = path.join(os.homedir(), '.beekeeper');
 export const HOST = hostName();
 export const ITEMS = path.join(BASE, 'items'); // <id>.json from a hook, <id>.answer for it
-export const PROMPTED = path.join(BASE, 'prompted'); // <session id>, touched when the user sends a prompt
+export const PROMPTED = path.join(BASE, 'prompted'); // <session id>, holding the start of the user's last prompt since that was sent
 const LISTENERS = path.join(BASE, 'listeners'); // <host>.<pid> of each reporter with a connected widget, holding when it last reached it
 export const AGENTS = path.join(BASE, 'agents'); // <session id>.json, kept by the hook for agents without such files
 const SESSIONS = path.join(process.env.CLAUDE_CONFIG_DIR ?? path.join(os.homedir(), '.claude'), 'sessions');
@@ -123,7 +123,7 @@ function otherSessions(): Session[] {
     const session = readJson<Session>(file);
     if (!session || (session.host ?? HOST) !== HOST) continue;
     if (alive(session.pid)) sessions.push(waiting.includes(session.sessionId) ? { ...session, status: 'waiting' } : session);
-    else fs.rmSync(file, { force: true });
+    else for (const end of ['json', 'text']) fs.rmSync(file.replace(/json$/, end), { force: true });
   }
   return sessions;
 }
@@ -200,6 +200,9 @@ export class Reporter {
       return ok;
     };
     prepare();
+    // Prompts of sessions that were killed, and so did not remove them.
+    const running = readSessions().map(({ sessionId }) => sessionId);
+    for (const id of list(PROMPTED)) if (!running.includes(id) && Date.now() - promptedAt(id) > DAY) fs.rmSync(path.join(PROMPTED, id), { force: true });
     this.reset();
   }
 

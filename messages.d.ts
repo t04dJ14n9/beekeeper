@@ -19,7 +19,7 @@ interface CardBase {
 }
 
 export type Card = CardBase & (
-  | { type: 'finished'; text: string }
+  | { type: 'finished'; prompt?: string; text: string } // prompt: the start of what the user last sent, on one line
   | { type: 'question'; questions: Question[]; held?: boolean }
   // held: the agent waits for this card before it asks by itself. openOnly: it asks already, so the card only leads there.
   | { type: 'permission'; tool: string; detail: string; held?: boolean; openOnly?: boolean }

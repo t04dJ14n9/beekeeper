@@ -192,6 +192,22 @@ test('a finished session leaves a card until the next prompt', async () => {
   assert.deepEqual(home.items(), []);
 });
 
+test('the card of a finished session shows what the user last sent, on one line', async () => {
+  const home = new Home().ready().claude();
+  const send = (prompt) => home.hook({ hook_event_name: 'UserPromptSubmit', prompt }).done;
+  await send('First');
+  await send(`Then\n  this ${'x'.repeat(300)}`);
+  const sent = () => fs.statSync(path.join(home.base, 'prompted', 's1')).mtimeMs;
+  const before = sent();
+  await send('<task-notification>\n<task-id>1</task-id>'); // from Claude itself, so the user may be elsewhere
+  assert.equal(sent(), before);
+  await home.hook({ hook_event_name: 'Stop', last_assistant_message: 'Done' }).done;
+  const [card] = home.items();
+  assert.equal(card.prompt, `Then this ${'x'.repeat(190)}`);
+  await home.hook({ hook_event_name: 'SessionEnd' }).done;
+  assert.deepEqual(fs.readdirSync(path.join(home.base, 'prompted')), []);
+});
+
 test('the launcher finds Node.js with the bare PATH of a desktop app', { skip: WINDOWS }, async () => {
   const home = new Home().ready().claude();
   await home.hook({ hook_event_name: 'Stop' }, { env: { HOME: home.path, PATH: '/usr/bin:/bin' } }).done;
@@ -232,6 +248,16 @@ test('checking finds a hook that is new in this version', () => {
   delete settings.hooks.StopFailure;
   home.write(file, settings);
   assert.equal(home.install('check').stdout.trim(), file);
+});
+
+test('what is kept of a killed session goes after a day', () => {
+  const base = path.join(root, '.beekeeper');
+  new Reporter(async () => true).close();
+  const files = ['prompted/old', 'prompted/recent', 'agents/dead.json', 'agents/dead.text'].map((name) => path.join(base, name));
+  for (const file of files) fs.writeFileSync(file, JSON.stringify({ sessionId: 'dead', pid: 2 ** 30 }));
+  fs.utimesSync(files[0], new Date(0), new Date(0));
+  new Reporter(async () => true).close();
+  assert.deepEqual(files.map((file) => fs.existsSync(file)), [false, true, false, false]);
 });
 
 test('the reporter goes on when its sign of life cannot be written', async () => {
@@ -377,6 +403,18 @@ for (const as of ['/opt/node_modules/@openai/codex/vendor/codex', '/Applications
   });
 }
 
+test('the card of a finished Codex session shows the request without what its app puts before it', { skip: WINDOWS }, async () => {
+  const home = new Home().ready();
+  const transcript = home.file('transcript.jsonl');
+  home.write(transcript, `${JSON.stringify({ payload: { source: 'vscode', originator: 'Codex Desktop' } })}\n`);
+  const send = (event, more) => home.hook({ hook_event_name: event, transcript_path: transcript, ...more }, { as: '/opt/codex', argument: 'codex' }).done;
+  for (const [prompt, shown] of [['\n# Selected text:\n\n## Selection 1\nabc\n\n## My request:\nExplain this\n', 'Explain this'], ['# Title\nas typed', '# Title as typed']]) {
+    await send('UserPromptSubmit', { prompt });
+    await send('Stop', { last_assistant_message: 'Done' });
+    assert.deepEqual(home.items().map((card) => card.prompt), [shown]);
+  }
+});
+
 test('when the widget leaves, Codex asks by itself and a card still leads there', { skip: WINDOWS }, async () => {
   const home = new Home().ready().widget();
   const transcript = home.file('transcript.jsonl');
@@ -395,5 +433,11 @@ test('a finished Cursor CLI session leaves a card with its text', { skip: WINDOW
   await send('afterAgentResponse', { text: 'Did it' });
   await send('stop');
   const [card] = home.items();
-  assert.deepEqual([card.title, card.text], ['Do it', 'Did it']);
+  assert.deepEqual([card.title, card.prompt, card.text], ['Do it', 'Do it', 'Did it']);
+  await send('beforeSubmitPrompt', { prompt: 'Now this' });
+  await send('afterAgentResponse', { text: 'Did this' });
+  await send('stop');
+  assert.deepEqual(home.items().map((c) => [c.title, c.prompt, c.text]), [['Do it', 'Now this', 'Did this']]);
+  await send('sessionEnd');
+  assert.deepEqual(fs.readdirSync(path.join(home.base, 'prompted')), []);
 });

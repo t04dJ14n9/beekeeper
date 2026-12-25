@@ -182,12 +182,14 @@ function notHere(message, where) {
 }
 
 function finished(key, message) {
+  const prompt = message.prompt ? [el('p', { className: 'prompt', textContent: `You: ${message.prompt}` })] : [];
   const text = el('div', { className: 'text markdown' }, ...markdown(message.text));
   // Fades at the end while there is more to scroll to.
   const fade = () => text.classList.toggle('more', text.scrollHeight - text.scrollTop - text.clientHeight > 2);
   text.onscroll = fade;
   new ResizeObserver(fade).observe(text);
   return [
+    ...prompt,
     text,
     el('div', { className: 'actions' }, openButton(key, false)),
   ];

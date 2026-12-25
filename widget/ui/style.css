@@ -34,7 +34,7 @@ button { padding: 0; color: inherit; background: none; border: 0; font: inherit;
 
 .top { display: flex; align-items: center; gap: 8px; }
 .title { flex: 1; font-weight: 600; }
-.title, .name, .from { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.title, .name, .from, .prompt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .from { max-width: 45%; color: var(--muted); font-size: 12px; }
 .dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--line); }
 .dot.waiting { background: var(--attention); }
@@ -45,6 +45,7 @@ button { padding: 0; color: inherit; background: none; border: 0; font: inherit;
 .card:is(:hover, .hover) .from { visibility: hidden; } /* the close button takes its place */
 .close:is(:hover, .hover) { color: var(--text); }
 
+.prompt { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
 .text {
   margin: 6px 0 0;
   max-height: 160px;

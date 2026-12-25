@@ -9,7 +9,7 @@ import { createInterface } from 'node:readline';
 
 const from = { host: 'build-server', sessionId: 'session-1', project: 'demo' };
 const events = {
-  finished: { type: 'finished', ...from, title: 'Fix the login test', text: 'All 12 tests pass.\n<b>This must show as text.</b>' },
+  finished: { type: 'finished', ...from, title: 'Fix the login test', prompt: 'Run the tests again, and fix <b>whatever</b> still fails', text: 'All 12 tests pass.\n<b>This must show as text.</b>' },
   sessions: { type: 'sessions', host: 'build-server', sessions: [{ sessionId: 'session-1', name: 'Fix the login test', project: 'demo', status: 'idle' }, { sessionId: 'session-2', name: 'Refactor the parser', project: 'demo', status: 'busy' }, { sessionId: 'session-3', name: 'Pick a colour', project: 'site', status: 'waiting' }] },
   question: {
     type: 'question', ...from, title: 'Pick a colour',

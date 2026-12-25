@@ -36,7 +36,7 @@ graph LR
 ```jsonc
 // to the widget
 {"type":"config","foldAfterSeconds":10,"sound":false}
-{"type":"finished","id":"…","host":"…","sessionId":"…","project":"…","title":"…","text":"…"}
+{"type":"finished","id":"…","host":"…","sessionId":"…","project":"…","title":"…","prompt":"…","text":"…"}  // prompt: the start of what the user last sent, if known
 {"type":"question","id":"…","host":"…","sessionId":"…","project":"…","questions":[/* Claude's questions array */]}
 {"type":"permission","id":"…","host":"…","sessionId":"…","project":"…","tool":"Bash","detail":"touch a.txt"}
 {"type":"open","host":"…","ids":["…"]}            // first after connecting: drop any other card of this host
@@ -77,6 +77,7 @@ The widget keeps the queue: questions and permissions first, then finished sessi
 - A finished session leaves the queue when it is viewed, opened or dismissed. If it finishes while viewed, it is not added.
 - A question for a viewed session is hidden, and comes back if the user looks away before answering.
 - A new result replaces the older one from the same session.
+- Its card also shows the user's last message on one line. Claude runs `UserPromptSubmit` for turns it starts by itself too, with a prompt such as `<task-notification>…`. The hook skips those: they are not the user's words, and do not show that the user is at the terminal.
 
 ### Size
 
@@ -125,6 +126,7 @@ An answer can approve a shell command, so treat this channel as sensitive.
 
 - Listen on `127.0.0.1` only, on a random port, or use a named pipe limited to the current user.
 - Require a random token before accepting any message. Keep it in a file only the user can read.
+- Keep only the first 200 characters of the user's last prompt. The file goes when the session ends, or a day or more after it was killed.
 - Create `~/.beekeeper` with mode 0700. Write files atomically (temporary file, then rename).
 - Render agent text as text, never as HTML. Results, plans and questions are Markdown: `marked` only splits them into tokens, and `markdown.js` makes the elements. HTML, comments and pictures show as they were written, and the address of a web link is shown. Commands and other requests stay exactly as they are.
 - If the widget, extension or connection is missing, the hook exits at once with no output. Claude then asks in the terminal as usual.

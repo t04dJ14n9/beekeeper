@@ -2,8 +2,8 @@
 export const WIDTH = 348;
 const NARROWEST = 280;
 const LOWEST = 200;
-const USUAL = 360; // a card with a long result
-export const AROUND_TEXT = 120; // what a card and the panel need besides the text of a result
+const USUAL = 382; // a card with a long result
+export const AROUND_TEXT = 142; // what a card and the panel need besides the text of a result
 
 /** The width is used as it is. The height is only a limit, since a short card needs less: undefined until the user sets one. */
 export function resized(from, wider, taller, screen) {

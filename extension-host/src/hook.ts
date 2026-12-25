@@ -32,6 +32,8 @@ interface Input {
 }
 
 const LONGEST = 20_000; // characters of a request on a card
+const PREVIEW = 200; // characters of the user's last prompt on a card
+const WRAPPING = /^\s*# [^]*\n## My request[^\n]*:\s*/; // what the Codex app puts before a prompt, such as selected text
 
 type Program = { id: number; program: string };
 type Update = Pick<Session, 'sessionId' | 'cwd' | 'agent'> & Partial<Pick<Session, 'name' | 'app' | 'status'>> & { prompt?: string };
@@ -55,14 +57,13 @@ async function main() {
   if (input.hook_event_name !== 'PermissionRequest') {
     if (input.agent_id) return; // an API error of a subagent, while the session goes on
     core.removeFinished(sessionId);
-    const prompted = path.join(core.PROMPTED, path.basename(sessionId));
-    if (input.hook_event_name === 'UserPromptSubmit') fs.writeFileSync(prompted, '');
-    if (input.hook_event_name === 'SessionEnd') fs.rmSync(prompted, { force: true });
+    if (input.hook_event_name === 'UserPromptSubmit') keepPrompt(sessionId, input.prompt);
+    if (input.hook_event_name === 'SessionEnd') fs.rmSync(promptFile(sessionId), { force: true });
     // Claude also stops while its background agents work, and goes on by itself. An API error brings its own event.
     const paused = input.background_tasks?.some(({ type }) => type === 'subagent' || type === 'workflow');
     const ended = /^Stop(Failure)?$/.test(input.hook_event_name) && !paused && session();
     if (ended) {
-      save({ ...item, type: 'finished', title: ended.name ?? project, text: input.last_assistant_message ?? '' });
+      save({ ...item, type: 'finished', title: ended.name ?? project, prompt: core.readJson(promptFile(sessionId)), text: input.last_assistant_message ?? '' });
       startWidget();
     }
     return;
@@ -111,7 +112,7 @@ async function codex(input: Input): Promise<void> {
   const statuses: Record<string, string> = { UserPromptSubmit: 'busy', PermissionRequest: 'busy' };
   const session = await remember({
     sessionId, cwd, app, agent: 'codex',
-    name: threadName(sessionId), prompt: input.prompt,
+    name: threadName(sessionId), prompt: input.prompt?.replace(WRAPPING, ''),
     status: statuses[event] ?? 'idle',
   }, event === 'SessionStart', (chain) => chain.find(({ program }) => /(^|[\\/])codex(\.exe)?$/i.test(program)));
   if (!session) return;
@@ -185,12 +186,21 @@ async function remember({ prompt, ...now }: Update, started: boolean, findProces
   if (!pid) return undefined;
   const session = { status: 'idle', ...old, ...now, pid, host: core.HOST, updatedAt: Date.now(), name: now.name ?? old?.name ?? prompt?.trim().split('\n')[0].slice(0, 60) };
   core.writeAtomically(file, session);
-  if (prompt !== undefined) fs.writeFileSync(path.join(core.PROMPTED, path.basename(sessionId)), '');
+  if (prompt !== undefined) keepPrompt(sessionId, prompt);
   return session;
+}
+
+const promptFile = (sessionId: string) => path.join(core.PROMPTED, path.basename(sessionId));
+
+/** For the card. Claude also starts turns by itself, as when a background task ends. Those say nothing about the user. */
+function keepPrompt(sessionId: string, prompt = ''): void {
+  if (/^<(task-notification|agent-message)\b/.test(prompt)) return;
+  core.writeAtomically(promptFile(sessionId), prompt.trim().replace(/\s+/g, ' ').slice(0, PREVIEW));
 }
 
 function forget(sessionId: string): void {
   clear(sessionId);
+  fs.rmSync(promptFile(sessionId), { force: true });
   for (const end of ['json', 'text']) fs.rmSync(path.join(core.AGENTS, `${path.basename(sessionId)}.${end}`), { force: true });
 }
 
@@ -207,7 +217,7 @@ const save = (item: Item) => core.writeAtomically(path.join(core.ITEMS, `${item.
 
 function finish(session: Session, text: string | undefined): void {
   clear(session.sessionId);
-  save({ ...itemOf(session), type: 'finished', text: text ?? '' });
+  save({ ...itemOf(session), type: 'finished', prompt: core.readJson(promptFile(session.sessionId)), text: text ?? '' });
   startWidget();
 }
 
