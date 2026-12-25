@@ -100,6 +100,8 @@ function receive(message) {
     }
   }
   const element = card(key, message, build(key, message));
+  // Only the latest news shows in full, but nothing folds while the user reads it.
+  for (const { message: { type }, element: old } of cards.values()) if (type === 'finished' && !old.matches(':hover, .hover')) old.classList.add('folded');
   // The queue: whatever blocks an agent first, then finished sessions, oldest first.
   const firstFinished = [...cards.values()].find((c) => c.message.type === 'finished');
   list.insertBefore(element, message.type === 'finished' ? null : (firstFinished?.element ?? null));
@@ -136,13 +138,20 @@ function card(key, message, content) {
   const waiting = message.type !== 'finished';
   const close = el('button', { className: 'close', textContent: '×', title: 'Dismiss' });
   close.onclick = () => reply(key, { type: 'dismiss' });
-  return el('article', { className: waiting ? 'card waiting' : 'card' },
-    el('div', { className: 'top' },
-      el('span', { className: waiting ? 'dot waiting' : 'dot' }),
-      el('span', { className: 'title', textContent: message.title }),
-      el('span', { className: 'from', textContent: from(message) }),
-      close),
-    ...content);
+  const top = el('div', { className: 'top' },
+    el('span', { className: waiting ? 'dot waiting' : 'dot' }),
+    el('span', { className: 'title', textContent: message.title }),
+    el('span', { className: 'from', textContent: from(message) }),
+    close);
+  const element = el('article', { className: waiting ? 'card waiting' : 'card' }, top, ...content);
+  if (!waiting) {
+    top.onclick = ({ target }) => {
+      if (target === close) return;
+      element.classList.toggle('folded');
+      update().then(() => element.scrollIntoView({ block: 'nearest' }));
+    };
+  }
+  return element;
 }
 
 const from = ({ agent, project, host }) => `${AGENTS[agent] ?? ''}${project} · ${host}`;

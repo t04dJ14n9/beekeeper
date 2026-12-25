@@ -45,6 +45,10 @@ button { padding: 0; color: inherit; background: none; border: 0; font: inherit;
 .card:is(:hover, .hover) .from { visibility: hidden; } /* the close button takes its place */
 .close:is(:hover, .hover) { color: var(--text); }
 
+.folded { padding-block: 8px; }
+.folded:is(:hover, .hover) { background: var(--hover); }
+.folded > :not(.top) { display: none; }
+
 .prompt { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
 .text {
   margin: 6px 0 0;

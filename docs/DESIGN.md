@@ -74,6 +74,7 @@ The two extensions call each other with VS Code commands. The host extension sen
 
 The widget keeps the queue: questions and permissions first, then finished sessions, oldest first. Each window reports what it shows, because only the focused window knows, and the widget combines the reports.
 
+- Only the latest card shows in full. Each new one folds the finished cards before it to their first line, except one that the pointer is on. A click on that line unfolds or folds a card. Requests never fold.
 - A finished session leaves the queue when it is viewed, opened or dismissed. If it finishes while viewed, it is not added.
 - A question for a viewed session is hidden, and comes back if the user looks away before answering.
 - A new result replaces the older one from the same session.
@@ -91,7 +92,7 @@ The host extension reports a session as viewed only when all of these hold. If u
 
 1. `window.state` has `focused`. It ignores `active`, which turns false after a minute without input: watching a long run is still viewing, and after a break the result is still on screen.
 2. The session runs in `window.activeTerminal`. VS Code keeps that set while the user types in a file, so typing in an editor or choosing another tab cancels it, until the user switches terminals or prompts the session. VS Code does not tell of a click into a preview, picture, settings or browser tab that is open already, nor whether the terminal has the focus. So while the active tab is one of these, cards show even if the user is at the terminal. It still counts as looking there for Codex, which would otherwise never ask by itself.
-3. In tmux, its pane is the active one for that terminal's own client. The `focused` client flag is no help while `focus-events` is off: it is then always set.
+3. In tmux, its pane is the active one for that terminal's own client. With tmux's `focus-events` on, its client also tells whether the terminal has the keyboard focus, and that settles the question in place of rule 2. With it off, the `focused` flag is always set, so it counts only for a client that was seen without it. tmux asks the terminal for this when a client attaches (tested with 3.4), so one that was attached before must attach again.
 
 For a plain terminal, the widget compares the title of the foreground window with the names of the PC's sessions.
 
