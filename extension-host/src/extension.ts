@@ -11,6 +11,7 @@ import { addAllHooks, hookFiles, writeScripts } from './install';
 
 const run = promisify(execFile);
 const parents = new Map<number, Promise<number[]>>(); // process -> itself and its parents, which never change
+const tellFocus = new Set<number>(); // tmux clients seen without the focus. The others may always claim to have it
 
 let reporter: core.Reporter;
 let editorUsedAt = 0;
@@ -102,8 +103,9 @@ async function sessionOnScreen(): Promise<{ sessionId: string; sure: boolean } |
 
   const terminal = vscode.window.activeTerminal;
   if (!terminal) return undefined;
-  const session = await sessionIn(terminal, sessions);
+  const { session, client } = await sessionIn(terminal, sessions);
   if (!session) return undefined;
+  if (client && tellFocus.has(client.pid)) return client.focused ? { sessionId: session.sessionId, sure: true } : undefined;
   // VS Code keeps a terminal "active" while the user types in a file. Prompting the session proves otherwise.
   const usedAt = Math.max(terminalUsedAt, core.promptedAt(session.sessionId));
   if (input instanceof vscode.TabInputTerminal) return { sessionId: session.sessionId, sure: true };
@@ -115,14 +117,14 @@ async function sessionOnScreen(): Promise<{ sessionId: string; sure: boolean } |
 /** VS Code never answers for a restored terminal whose process is gone. */
 const shellOf = (terminal: vscode.Terminal) => Promise.race([terminal.processId, new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 1000))]);
 
-async function sessionIn(terminal: vscode.Terminal, sessions: Session[]): Promise<Session | undefined> {
+async function sessionIn(terminal: vscode.Terminal, sessions: Session[]): Promise<{ session?: Session; client?: TmuxClient }> {
   const shell = await shellOf(terminal);
-  if (!shell) return undefined;
+  if (!shell) return {};
   const client = (await tmuxClients()).find((c) => c.parents.includes(shell));
   const root = client ? client.panePid : shell;
   const found: Session[] = [];
   for (const session of sessions) if ((await parentsOf(session.pid)).includes(root)) found.push(session);
-  return found.sort((a, b) => b.updatedAt - a.updatedAt)[0]; // one may be suspended behind another
+  return { session: found.sort((a, b) => b.updatedAt - a.updatedAt)[0], client }; // one may be suspended behind another
 }
 
 /** False if this window does not show the session. */
@@ -221,11 +223,16 @@ async function tmux(command: string, ...args: string[]): Promise<string[][]> {
   }
 }
 
-async function tmuxClients(): Promise<{ panePid: number; session: string; parents: number[] }[]> {
-  const clients = await tmux('list-clients', '-F', '#{client_pid} #{pane_pid} #{client_session}');
-  return Promise.all(clients.map(async ([pid, panePid, session]) => (
-    { panePid: Number(panePid), session, parents: await parentsOf(Number(pid)) }
-  )));
+interface TmuxClient { pid: number; panePid: number; focused: boolean; session: string; parents: number[] }
+
+async function tmuxClients(): Promise<TmuxClient[]> {
+  const clients = await tmux('list-clients', '-F', '#{client_pid} #{pane_pid} #{client_flags} #{client_session}');
+  return Promise.all(clients.map(async ([id, panePid, flags, session]) => {
+    const pid = Number(id);
+    const focused = flags.split(',').includes('focused');
+    if (!focused) tellFocus.add(pid);
+    return { pid, panePid: Number(panePid), focused, session, parents: await parentsOf(pid) };
+  }));
 }
 
 async function parentsOf(pid: number): Promise<number[]> {
