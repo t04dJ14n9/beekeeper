@@ -2,7 +2,7 @@
   "name": "beekeeper",
   "displayName": "Beekeeper: Notifier for Agent Swarms",
   "description": "See and answer all your Claude Code, Codex and Cursor CLI sessions in one small cross-platform widget, on Windows and macOS, local and over SSH.",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "publisher": "t04dj14n9",
   "license": "MIT",
   "icon": "icon.png",
