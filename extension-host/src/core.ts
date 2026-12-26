@@ -116,7 +116,7 @@ export function readSessions(): Session[] {
 }
 
 function otherSessions(): Session[] {
-  const waiting = readItems().filter((item) => item.type === 'permission').map((item) => item.sessionId);
+  const waiting = readItems().filter((item) => item.type !== 'finished').map((item) => item.sessionId);
   const sessions: Session[] = [];
   for (const name of list(AGENTS).filter((n) => n.endsWith('.json'))) {
     const file = path.join(AGENTS, name);
@@ -247,7 +247,7 @@ export class Reporter {
     const item = readJson<Item>(path.join(ITEMS, `${path.basename(message.id)}.json`));
     if (!item) return;
     const held = item.type !== 'finished' && item.held;
-    const openOnly = item.type === 'permission' && item.openOnly;
+    const openOnly = item.type !== 'finished' && item.openOnly;
     if (item.type === 'finished' || (openOnly && message.type === 'dismiss')) removeItem(item.id);
     else if (held || message.type === 'answer' || message.type === 'decision') writeAtomically(path.join(ITEMS, `${item.id}.answer`), message);
   }

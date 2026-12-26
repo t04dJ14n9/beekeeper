@@ -424,6 +424,25 @@ test('the card of a finished Codex session shows the request without what its ap
   assert.deepEqual(home.items().map((card) => [card.prompt, card.text]), [['Go on', 'Interrupted.']]);
 });
 
+test('a question of Codex has a card until it is answered', { skip: WINDOWS }, async () => {
+  const home = new Home().ready();
+  const transcript = home.file('transcript.jsonl');
+  home.write(transcript, `${JSON.stringify({ payload: { source: 'cli', originator: 'codex-tui' } })}\n`);
+  const send = (event, more) => home.hook({ hook_event_name: event, transcript_path: transcript, ...more }, { as: '/opt/codex', argument: 'codex' }).done;
+  const cards = () => home.items().map((card) => card.type).sort();
+  await send('PreToolUse', { tool_name: 'request_user_input_async', tool_input: { questions: [{ title: 'Which?', options: ['A', 'B'] }] } });
+  const [card] = home.items();
+  assert.deepEqual([card.type, card.openOnly, card.questions], ['question', true, [{ question: 'Which?', options: [{ label: 'A' }, { label: 'B' }] }]]);
+  await send('Stop', { last_assistant_message: 'Done' });
+  assert.deepEqual(cards(), ['finished', 'question']);
+  await send('UserPromptSubmit', { prompt: 'A' });
+  assert.deepEqual(cards(), []);
+  await send('PreToolUse', { tool_name: 'request_user_input', tool_input: { questions: [{ id: 'q', header: 'Q', question: 'Which?', options: [{ label: 'A', description: 'a' }] }] } });
+  assert.deepEqual(cards(), ['question']);
+  await send('PostToolUse', { tool_name: 'request_user_input' });
+  assert.deepEqual(cards(), []);
+});
+
 test('when the widget leaves, Codex asks by itself and a card still leads there', { skip: WINDOWS }, async () => {
   const home = new Home().ready().widget();
   const transcript = home.file('transcript.jsonl');

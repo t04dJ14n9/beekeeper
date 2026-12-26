@@ -204,7 +204,8 @@ Tested with Codex 0.180.0 on Linux, and with the Codex in the VS Code extension 
 - `PermissionRequest` also fires when `approvals_reviewer` is `auto_review`. The hook reads that from the transcript and does nothing.
 - Codex has no file of running sessions. The hook keeps `~/.beekeeper/agents/<session id>.json` with the pid of the Codex process.
 - The first line of the transcript says who started the thread. Threads from `codex exec`, other programs and subagents are ignored.
-- No hook fires for Codex's multiple-choice questions, so they raise no card. Its [documentation](https://developers.openai.com/codex/hooks) names none for a turn that fails, as at a usage limit, either.
+- Codex asks multiple-choice questions with two tools, and has no event of its own for them, but `PreToolUse` fires for both (seen in its source, `apply_pre_tool_use` in `registry.rs`). `request_user_input` waits for the answer, and `PostToolUse` tells of it. `request_user_input_async` returns at once, the turn usually ends soon after, and the answer is the next prompt. A hook cannot answer either, so the card only leads there.
+- Its [documentation](https://developers.openai.com/codex/hooks) names no hook for a turn that fails, as at a usage limit.
 
 - For tests, turn your own trusted hooks off with `-c hooks.state={...enabled=false}`. Codex waits for every matching hook, so a real card would hold up the test.
 

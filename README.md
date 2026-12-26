@@ -69,7 +69,7 @@ Folding or ignoring a card never answers it. If the widget is not running, the a
 |---|---|---|---|
 | Finished cards, session list, open the session | Yes | Yes | Yes |
 | Allow or deny | Yes | Yes. Its own prompt appears once you look at the session in VS Code, click Open or dismiss the card | No, its hooks do not say when approval is needed |
-| Multiple-choice questions | Yes | No, it has no hook for them | No |
+| Multiple-choice questions | Yes | The card shows them, but the answer goes in Codex | No |
 | Approvals reviewed automatically | Not applicable | No card | No card |
 
 Other agents, such as CodeBuddy, Copilot CLI and opencode, are not supported yet. [docs/AGENTS.md](docs/AGENTS.md) lists what each one allows.
@@ -120,7 +120,7 @@ The hooks go into Claude's settings, and into those of Codex and Cursor if `~/.c
 
 Sessions started before the hooks were added appear in the list but send no cards.
 
-After an update from 0.13 or older, add the hooks once more, on this computer and in a window of each SSH host. Claude has new ones, for a turn that is interrupted or ends in an API error or a usage limit.
+After an update from 0.13 or older, add the hooks once more, on this computer and in a window of each SSH host. There are new ones: in Claude for a turn that is interrupted or ends in an API error or a usage limit, and in Codex for its questions.
 
 Up to 0.7.0 the hooks were in `~/.agent-notifier`. Those entries keep working. Adding the hooks once more changes them to `~/.beekeeper`, and Codex then asks you to review them again.
 

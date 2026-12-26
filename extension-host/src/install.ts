@@ -8,11 +8,12 @@ import * as core from './core';
 
 type Events = Record<string, number> | string[]; // with seconds, or for Cursor only names
 interface Hook { type?: string; command: string; timeout?: number; statusMessage?: string }
-interface Group { hooks?: Hook[] }
+interface Group { matcher?: string; hooks?: Hook[] }
 
 const COMMON_EVENTS = { Stop: 10, UserPromptSubmit: 10, SessionEnd: 10, PermissionRequest: 86400 }; // seconds
 const CLAUDE_EVENTS = { ...COMMON_EVENTS, StopFailure: 10, Interrupt: 10 };
-const CODEX_EVENTS = { ...COMMON_EVENTS, SessionStart: 10, SessionEnd: 3, Interrupt: 3 }; // 3 is the most Codex allows for these two
+const CODEX_EVENTS = { ...COMMON_EVENTS, PreToolUse: 10, PostToolUse: 10, SessionStart: 10, SessionEnd: 3, Interrupt: 3 }; // 3 is the most Codex allows for these two
+const CODEX_QUESTIONS: Record<string, string> = { PreToolUse: '^request_user_input(_async)?$', PostToolUse: '^request_user_input$' }; // the only tools we need to know of
 const CURSOR_EVENTS = ['sessionStart', 'beforeSubmitPrompt', 'afterAgentResponse', 'stop', 'sessionEnd'];
 
 const windows = process.platform === 'win32';
@@ -102,7 +103,8 @@ function addHooks(file: string, events: Events, argument: string): void {
     const hook: Hook = { type: 'command', command, timeout };
     // Codex shows this instead of its own prompt while the hook waits.
     if (argument && event === 'PermissionRequest') hook.statusMessage = 'Waiting for Beekeeper. Dismiss its card to answer here';
-    groups.push({ hooks: [hook] });
+    const matcher = CODEX_QUESTIONS[event];
+    groups.push({ ...(matcher && { matcher }), hooks: [hook] });
   }
   // Keep the backup from before our hooks when more are added later.
   if (text !== '{}' && !OURS.test(text)) fs.writeFileSync(`${file}.beekeeper-backup`, text, { mode: 0o600 });

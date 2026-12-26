@@ -110,15 +110,20 @@ async function codex(input: Input): Promise<void> {
   const app = APPS[originator];
   if (!app || typeof source !== 'string') return; // started by another program or another agent
 
-  const statuses: Record<string, string> = { UserPromptSubmit: 'busy', PermissionRequest: 'busy' };
+  const statuses: Record<string, string> = { UserPromptSubmit: 'busy', PermissionRequest: 'busy', PreToolUse: 'busy', PostToolUse: 'busy' };
   const session = await remember({
     sessionId, cwd, app, agent: 'codex',
     name: threadName(sessionId), prompt: input.prompt?.replace(WRAPPING, ''),
     status: statuses[event] ?? 'idle',
   }, event === 'SessionStart', (chain) => chain.find(({ program }) => /(^|[\\/])codex(\.exe)?$/i.test(program)));
   if (!session) return;
-  if (event === 'Stop') return finish(session, input.last_assistant_message);
+  if (event === 'Stop') return finish(session, input.last_assistant_message, 'question'); // still to be answered
   if (event === 'Interrupt') return finish(session, INTERRUPTED);
+  if (event === 'PreToolUse') { // only for its questions. It shows them itself, and the answer to an async one is the next prompt
+    save({ ...itemOf(session), type: 'question', questions: codexQuestions(input.tool_input), openOnly: true });
+    startWidget();
+    return;
+  }
   if (event !== 'PermissionRequest') return clear(sessionId);
 
   // With automatic review nobody is asked.
@@ -146,6 +151,14 @@ async function codex(input: Input): Promise<void> {
     await sleep(100);
   }
   onlyOpen(); // for when the widget is back, as after a laptop has slept
+}
+
+/** `request_user_input` has a `question` with labelled options, `request_user_input_async` a `title` with plain ones. */
+function codexQuestions({ questions = [] }: Input['tool_input']): Question[] {
+  return (questions as { question?: string; title?: string; options?: (string | Question['options'][number])[] }[]).map(({ question, title, options }) => ({
+    question: question ?? title ?? '',
+    options: (options ?? []).map((option) => (typeof option === 'string' ? { label: option } : option)),
+  }));
 }
 
 /** Cursor's permission hook runs for every command, whether or not Cursor would ask, so there are no permission cards. */
@@ -209,8 +222,8 @@ function forget(sessionId: string): void {
   for (const end of ['json', 'text']) fs.rmSync(path.join(core.AGENTS, `${path.basename(sessionId)}.${end}`), { force: true });
 }
 
-function clear(sessionId: string): void {
-  for (const item of core.readItems()) if (item.sessionId === sessionId) core.removeItem(item.id);
+function clear(sessionId: string, keep?: Item['type']): void {
+  for (const item of core.readItems()) if (item.sessionId === sessionId && item.type !== keep) core.removeItem(item.id);
 }
 
 function itemOf({ sessionId, agent, name, cwd }: Session) {
@@ -220,8 +233,8 @@ function itemOf({ sessionId, agent, name, cwd }: Session) {
 
 const save = (item: Item) => core.writeAtomically(path.join(core.ITEMS, `${item.id}.json`), item);
 
-function finish(session: Session, text: string | undefined): void {
-  clear(session.sessionId);
+function finish(session: Session, text: string | undefined, keep?: Item['type']): void {
+  clear(session.sessionId, keep);
   save({ ...itemOf(session), type: 'finished', prompt: core.readJson(promptFile(session.sessionId)), text: text ?? '' });
   startWidget();
 }

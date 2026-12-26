@@ -29,7 +29,7 @@ On a Mac the list hangs from the menu bar icon, and on Windows it opens above th
 3. When you open an SSH window, Beekeeper offers to set up that host. Click **Set Up**: it installs its host part there, then asks before adding its hooks.
 4. On a Mac, allow Beekeeper in each Focus you use, Do Not Disturb included, or its notifications go to Notification Center without a banner. In **System Settings → Focus**, choose the Focus, then **Allowed Apps → Add**. If Beekeeper is not listed, quit System Settings and look again.
 
-After an update from 0.13 or older, do step 2 once more, on this computer and in a window of each SSH host. Claude has new ones, for a turn that is interrupted or ends in an API error or a usage limit.
+After an update from 0.13 or older, do step 2 once more, on this computer and in a window of each SSH host. There are new ones: in Claude for a turn that is interrupted or ends in an API error or a usage limit, and in Codex for its questions.
 
 The widget runs on Windows (x64) and on Macs with Apple silicon and macOS 14.5 or later. Agents can run on Windows, on macOS, or on Linux over Remote-SSH.
 

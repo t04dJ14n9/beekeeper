@@ -270,7 +270,7 @@ function question(key, message) {
   const submit = el('button', { className: 'primary', textContent: 'Submit', disabled: true });
   const fields = message.questions.map((q, index) => {
     const inputs = q.options.map((option) =>
-      el('input', { type: q.multiSelect ? 'checkbox' : 'radio', name: `${key}-${index}`, value: option.label }));
+      el('input', { type: q.multiSelect ? 'checkbox' : 'radio', name: `${key}-${index}`, value: option.label, disabled: !!message.openOnly }));
     const labels = q.options.map((option, i) =>
       el('label', {}, inputs[i],
         el('span', {}, ...inline(option.label), el('small', {}, ...inline(option.description ?? '')))));
@@ -278,7 +278,7 @@ function question(key, message) {
     return { node, question: q.question, chosen: () => inputs.filter((i) => i.checked).map((i) => i.value) };
   });
   const form = el('form', {}, ...fields.map((f) => f.node),
-    el('div', { className: 'actions' }, submit, openButton(key, true)));
+    el('div', { className: 'actions' }, ...(message.openOnly ? [] : [submit]), openButton(key, true)));
   form.querySelectorAll('.actions button:not(.primary)').forEach((button) => (button.type = 'button'));
   form.onchange = () => (submit.disabled = fields.some((f) => f.chosen().length === 0));
   form.onsubmit = (event) => {
