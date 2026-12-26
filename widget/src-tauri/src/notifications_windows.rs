@@ -1,4 +1,4 @@
-//! Tells of new cards through the notifications of Windows. A program that has no installer package first enters a name
+//! Tells of requests through the notifications of Windows. A program that has no installer package first enters a name
 //! for itself in the registry, and a COM class that Windows calls when the user clicks a notification.
 use std::{
     collections::hash_map::DefaultHasher,

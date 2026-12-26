@@ -1,4 +1,4 @@
-//! Tells of new cards through the notification centre of a Mac. That serves only an app bundle, and ends any other
+//! Tells of requests through the notification centre of a Mac. That serves only an app bundle, and ends any other
 //! program that calls it, so without a bundle nothing is sent.
 use std::{sync::mpsc, time::Duration};
 

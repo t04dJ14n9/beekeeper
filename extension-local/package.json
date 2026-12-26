@@ -24,7 +24,7 @@
       "properties": {
         "beekeeper.foldAfterSeconds": {
           "type": "number", "default": 10, "minimum": 1, "scope": "application",
-          "description": "Fold the cards after this many seconds."
+          "description": "Close the list after this many seconds."
         },
         "beekeeper.sound": {
           "type": "boolean", "default": false, "scope": "application",

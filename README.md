@@ -1,26 +1,26 @@
 # Beekeeper: Notifier for Agent Swarms
 
-An agent notifier to better swarm it: one small cross-platform widget for all your Claude Code, Codex and Cursor CLI sessions, on Windows and macOS, local and over SSH. It tells you when one has finished or needs you, and lets you answer without switching windows.
+An agent notifier to better swarm it: one small cross-platform widget for all your Claude Code, Codex and Cursor CLI sessions, on Windows and macOS, local and over SSH. It shows them all in one list, tells you when one needs you, and lets you answer without switching windows.
 
 ![A question from an agent appears as a card and is answered there](docs/images/answer.gif)
 
 ## What it does
 
 - **Answers from the card.** Allow or deny a command, or pick from a question's options. The card never takes your keyboard focus.
-- **Queues what you missed.** Requests come first, then finished sessions you have not looked at. Nothing pops up for a session already on your screen (on a Mac, only for sessions in VS Code so far). Only the latest shows in full. Click an earlier one to unfold it.
-- **Knows what you have read.** Going to a session in VS Code removes its result. VS Code does not tell of a click into a terminal that was the active one already, or away from it into a preview or settings tab, so while a preview or settings tab is open the card stays or comes anyway. In tmux it knows, with `set -s focus-events on` in `~/.tmux.conf`. Attach again after you add it.
-- **Lists every session.** Click the menu bar icon on a Mac. On Windows, click the tray icon. Or run **Beekeeper: Show Sessions** from the Command Palette.
+- **Lists every session.** Those that wait for you come first and are highlighted. Then come the finished ones you have not looked at, in bold: click one to read its result. Below them are the ones at work and the idle ones. Click the menu bar icon on a Mac or the tray icon on Windows, or run **Beekeeper: Show Sessions** from the Command Palette.
+- **Counts them on the icon.** `2/5` in the menu bar of a Mac means that two of five sessions have something for you, and `5` that none has. The tray icon on Windows shows only the first number. The icon changes while an agent waits for you.
+- **Knows what you have read.** Going to a session in VS Code marks its result as read, and nothing is sent for a session already on your screen (on a Mac, only for sessions in VS Code so far). VS Code does not tell of a click into a terminal that was the active one already, or away from it into a preview or settings tab, so while a preview or settings tab is open the card stays or comes anyway. In tmux it knows, with `set -s focus-events on` in `~/.tmux.conf`. Attach again after you add it.
 - **Goes there.** Click a session to bring up its VS Code terminal, tmux pane, chat, or tab in Windows Terminal or the Mac's Terminal. For other terminals on a Mac it brings up the app, not the exact window.
-- **Stays out of the way.** News comes as a normal notification of Windows or macOS. Click it to go to a finished session, or to open the card of a request. The cards never open by themselves: if you do not allow Beekeeper's notifications, only the number on the icon tells you. Open cards fold after 10 seconds, or when you click Hide, and on a Mac also when you click another window.
+- **Stays out of the way.** Only a request sends a notification of Windows or macOS. Click it to open the request in the list. A finished session just shows on the icon and in the list. The list never opens by itself: if you do not allow Beekeeper's notifications, or a Focus on your Mac silences them, only the icon tells you. The list closes after 10 seconds, or when you click Hide, and on a Mac also when you click another window.
 - **Fits your screen.** Drag an edge or a corner to resize it. It remembers the size.
 - **Easy to read.** Results, plans and questions show as formatted Markdown. Commands show exactly as they will run.
 - **Makes a sound, if you like.** Turn on `beekeeper.sound` for two soft notes: rising when an agent waits for you, falling when one has finished.
 
-On a Mac the cards hang from the menu bar icon, and on Windows they open above the tray icon. It follows your light or dark theme:
+On a Mac the list hangs from the menu bar icon, and on Windows it opens above the tray icon. It follows your light or dark theme:
 
-![On a Mac, cards with a command and a formatted result under the menu bar icon, in light and dark](docs/images/themes.png)
+![On a Mac, a request and four other sessions in the list under the menu bar icon, in light and dark](docs/images/themes.png)
 
-*The sessions are made up and the backgrounds drawn. The recording shows the widget on Windows, from before its cards moved to the tray icon.*
+*The sessions are made up and the backgrounds drawn. The recording shows the widget on Windows, from before it had one list at the tray icon.*
 
 ## How it works
 
@@ -87,6 +87,7 @@ Needed for agents on SSH hosts, and for opening a session's VS Code terminal or 
 1. Install [Beekeeper](https://marketplace.visualstudio.com/items?itemName=t04dj14n9.beekeeper) from the Marketplace.
 2. Run **Beekeeper: Install Hooks on This Machine** from the Command Palette.
 3. When you open an SSH window, Beekeeper offers to set up that host. Click **Set Up**: it installs its host part there, then asks before adding its hooks. For WSL or a container, run the same command as in step 2 in its window.
+4. On a Mac, allow Beekeeper in each Focus you use, Do Not Disturb included, or its notifications go to Notification Center without a banner. In **System Settings → Focus**, choose the Focus, then **Allowed Apps → Add**. If Beekeeper is not listed, quit System Settings and look again.
 
 Nothing else is needed: the hooks can use the Node.js that comes with VS Code.
 

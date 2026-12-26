@@ -23,12 +23,13 @@ const list = document.getElementById('queue');
 const sessionList = document.getElementById('sessions');
 const notice = document.getElementById('notice');
 let localHost; // this PC, once its own reporter has connected
-let expanded = false; // opened by the user, so list every session too
+let expanded = false; // opened by the user, so it stays when nothing is left to answer or read
 const viewing = new Map(); // VS Code window's connection -> the session on screen there
 let folded = false;
 let timer;
 let movedAt = 0;
 let layout;
+let tray; // what the icon last showed
 let place; // of the window, from the left
 let wanted; // the session the user is opening, and who does not have it
 let hidden = true; // the whole window
@@ -64,7 +65,7 @@ function receive(message) {
   }
   if (message.type === 'sessions') {
     reports.set(message.connection, message);
-    if (expanded) update();
+    update();
     return;
   }
   if (message.type === 'open') {
@@ -100,33 +101,29 @@ function receive(message) {
     }
   }
   const element = card(key, message, build(key, message));
-  // Only the latest news shows in full, but nothing folds while the user reads it.
-  for (const { message: { type }, element: old } of cards.values()) if (type === 'finished' && !old.matches(':hover, .hover')) old.classList.add('folded');
   // The queue: whatever blocks an agent first, then finished sessions, oldest first.
   const firstFinished = [...cards.values()].find((c) => c.message.type === 'finished');
   list.insertBefore(element, message.type === 'finished' ? null : (firstFinished?.element ?? null));
   cards.set(key, { message, element });
-  if (onScreen(message)) update();
-  else {
-    ring(message.type !== 'finished');
-    // Not while the user reads there: Allow would come to where another line was.
-    announce(key).then(() => panel.matches(':hover, .hover') || element.scrollIntoView({ block: 'nearest' }));
-  }
+  update();
+  if (onScreen(message)) return;
+  ring(message.type !== 'finished');
+  if (message.type === 'finished') return; // the list and the icon tell of it
+  announce(key);
+  // Not while the user reads there: Allow would come to where another line was.
+  if (!hidden && !panel.matches(':hover, .hover')) open().then(() => element.scrollIntoView({ block: 'nearest' }));
 }
 
-/** Tells the user of a card in a notification, unless the cards are open. They open only when the user asks for them. */
+/** Tells the user of a request in a notification. The list opens only when the user asks for it. */
 async function announce(key) {
   const { message } = cards.get(key);
-  update();
-  if (!hidden) return open(); // for a little longer
   await invoke('notify', { key, title: message.title, subtitle: from(message), body: summary(message) });
-  if (!cards.has(key)) invoke('unnotify', { key }); // settled meanwhile
+  if (!cards.has(key) || onScreen(message)) invoke('unnotify', { key }); // settled or seen meanwhile
 }
 
 // Only the start: a request can be allowed on its card alone, where all of it shows.
-function summary({ type, text, questions, tool, detail }) {
-  const all = type === 'finished' ? markdown(text).map((node) => node.textContent).join('\n')
-    : type === 'question' ? questions.map(({ question }) => question).join('\n') : `Allow ${tool}? ${detail}`;
+function summary({ type, questions, tool, detail }) {
+  const all = type === 'question' ? questions.map(({ question }) => question).join('\n') : `Allow ${tool}? ${detail}`;
   return all.trim().slice(0, 300);
 }
 
@@ -156,11 +153,11 @@ function card(key, message, content) {
   const close = el('button', { className: 'close', textContent: '×', title: 'Dismiss' });
   close.onclick = () => reply(key, { type: 'dismiss' });
   const top = el('div', { className: 'top' },
-    el('span', { className: waiting ? 'dot waiting' : 'dot' }),
+    el('span', { className: waiting ? 'dot waiting' : 'dot unread' }),
     el('span', { className: 'title', textContent: message.title }),
     el('span', { className: 'from', textContent: from(message) }),
     close);
-  const element = el('article', { className: waiting ? 'card waiting' : 'card' }, top, ...content);
+  const element = el('article', { className: waiting ? 'card waiting' : 'card folded' }, top, ...content);
   if (!waiting) {
     top.onclick = ({ target }) => {
       if (target === close) return;
@@ -307,12 +304,15 @@ function showEverything() {
   open();
 }
 
-function listSessions() {
-  const all = new Map([...reports.values()].flatMap(({ host, sessions }) => sessions.map((s) => [sessionOf({ host, ...s }), { host, ...s }])));
+/** Every live session, by its key. Several windows report the same ones. */
+const liveSessions = () => new Map([...reports.values()].flatMap(({ host, sessions }) => sessions.map((s) => [sessionOf({ host, ...s }), { host, ...s }])));
+
+/** Lists the sessions that have no card above. */
+function listSessions(all, carded) {
   const ranks = { waiting: 0, busy: 1 };
   const rank = ({ status }) => ranks[status] ?? 2;
-  const rows = [...all.values()].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name)).map((session) => {
-    const row = el('button', { className: 'session', title: session.status ?? '' },
+  const rows = [...all].filter(([key]) => !carded.has(key)).map(([, session]) => session).sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name)).map((session) => {
+    const row = el('button', { className: session.status === 'waiting' ? 'session waiting' : 'session', title: session.status ?? '' },
       el('span', { className: `dot ${session.status in ranks ? session.status : ''}` }),
       el('span', { className: 'name', textContent: session.name }),
       el('span', { className: 'from', textContent: from(session) }));
@@ -323,6 +323,7 @@ function listSessions() {
     };
     return row;
   });
+  sessionList.hidden = !rows.length && carded.size > 0;
   sessionList.replaceChildren(...(rows.length ? rows : [el('div', { className: 'empty', textContent: 'No sessions running' })]));
 }
 
@@ -343,10 +344,12 @@ function update() {
   const queue = [...cards.values()].filter(({ message }) => !onScreen(message));
   const count = queue.length;
   const waiting = queue.filter(({ message }) => message.type !== 'finished').length;
+  const all = liveSessions();
+  const carded = new Set(queue.map(({ message }) => sessionOf(message)));
+  const total = new Set([...all.keys(), ...carded]).size;
 
   panel.hidden = folded;
-  sessionList.hidden = !expanded;
-  if (expanded) listSessions();
+  if (!folded) listSessions(all, carded);
   const hide = folded || (count === 0 && !expanded && notice.hidden);
   hidden = hide;
   if (hide) folded = true;
@@ -355,11 +358,12 @@ function update() {
   if (now !== layout) movedAt = performance.now();
   layout = now;
 
-  invoke('set_tray', {
-    ...(MAC ? menuBarIcon(waiting > 0) : trayIcon(count, waiting > 0)),
-    title: count ? String(count) : '',
-    tooltip: `Beekeeper: ${waiting} waiting, ${count - waiting} finished`,
-  });
+  const tooltip = `Beekeeper: ${total} ${total === 1 ? 'session' : 'sessions'}, ${waiting} waiting, ${count - waiting} finished`;
+  const title = carded.size ? `${carded.size}/${total}` : total ? String(total) : '';
+  if (tray !== title + tooltip) { // sessions change often, and the menu bar shifts with the icon
+    tray = title + tooltip;
+    invoke('set_tray', { ...(MAC ? menuBarIcon(waiting > 0) : trayIcon(carded.size, waiting > 0)), title, tooltip });
+  }
   return placed;
 }
 
@@ -448,9 +452,8 @@ await listen('message', ({ payload }) => receive(payload));
 await listen('icon-moved', update);
 await listen('notification', ({ payload: key }) => {
   const clicked = cards.get(key);
-  if (clicked?.message.type === 'finished') openSession(key, false);
-  else if (clicked) open().then(() => clicked.element.scrollIntoView({ block: 'nearest' }));
+  if (clicked) open().then(() => clicked.element.scrollIntoView({ block: 'nearest' }));
 });
-await listen('open', () => (MAC && expanded ? fold() : showEverything())); // a second click closes it, as with a menu
+await listen('open', () => (MAC && !hidden ? fold() : showEverything())); // a second click closes it, as with a menu
 update();
 await invoke('ready');

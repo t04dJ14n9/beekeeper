@@ -74,7 +74,9 @@ The two extensions call each other with VS Code commands. The host extension sen
 
 The widget keeps the queue: questions and permissions first, then finished sessions, oldest first. Each window reports what it shows, because only the focused window knows, and the widget combines the reports.
 
-- Only the latest card shows in full. Each new one folds the finished cards before it to their first line, except one that the pointer is on. A click on that line unfolds or folds a card. Requests never fold.
+- The panel lists every live session once: the cards of the queue first, then the sessions without a card, waiting ones before busy ones before the rest. A session that waits is highlighted, also without a card, as when it asks something that no hook tells of.
+- A finished card starts folded to its first line, in bold, among the other rows. A click on that line unfolds or folds it. Requests never fold.
+- The icon counts sessions, not cards. The menu bar shows how many are in the queue and how many there are, as in `2/5`, or only the second number when the queue is empty. The Windows tray has room for the first alone.
 - A finished session leaves the queue when it is viewed, opened or dismissed. If it finishes while viewed, it is not added.
 - A question for a viewed session is hidden, and comes back if the user looks away before answering.
 - A new result replaces the older one from the same session.
@@ -82,11 +84,11 @@ The widget keeps the queue: questions and permissions first, then finished sessi
 
 ### Notifications
 
-News comes as a notification of the system, and the cards stay folded. A click on it goes to a finished session, or opens the card of a request. When the card is settled, its notification goes as well.
+A request comes as a notification of the system, and highlighted in the list. A click on the notification opens the list there. When the request is settled, its notification goes as well. A finished session sends none: with many agents at work that was a constant interruption. Only the icon and the list tell of it, and the sound, if it is on.
 
 - It has no Allow button, since the system cuts long texts short and nothing may be approved unseen.
-- The cards never open by themselves. If the user has turned notifications off, or not allowed them yet, only the number on the icon tells of a new card.
-- While the cards are open already, a new one joins them without a notification.
+- The list never opens by itself. If the user has turned notifications off, or not allowed them yet, or a Focus on the Mac silences them, only the icon tells of a request.
+- A request sends its notification while the list is open too, since the list may close before the user looks.
 - **Mac:** see [below](#mac).
 - **Windows:** the widget has no installer package, so it enters a name for its notifications under `HKCU\Software\Classes\AppUserModelId`, with the COM class that Windows calls on a click, as Microsoft's [toolkit](https://github.com/CommunityToolkit/WindowsCommunityToolkit) does. That works from the notification centre too, where the event of the notification itself may not.
 
@@ -246,8 +248,9 @@ Tested on 2026-12-23 with macOS 27.3 on Apple silicon, three displays and VS Cod
 How it differs from Windows:
 
 - macOS sends notifications (`UNUserNotificationCenter`) only for an app bundle and ends a bare program that asks, so the widget is packed as `Beekeeper.app`, signed ad hoc. Its bundle identifier is in `Info.plist`. The identifier in `tauri.conf.json` names the data folder and must stay.
+- A Focus silences the notifications unless the user adds Beekeeper to its allowed apps, and each Focus has a list of its own. The widget cannot do that for the user. A time-sensitive notification may pass a Focus, but the entitlement for it, `com.apple.developer.usernotifications.time-sensitive`, needs a [paid developer membership](https://developer.apple.com/help/account/reference/supported-capabilities-macos/): macOS ends an app that has it and is signed ad hoc. The list to choose from has Beekeeper even though the app is in the extension's folder, so it needs no copy in `~/Applications`.
 - Cards hang from the menu bar icon, on the screen in use. On Windows they open on the primary monitor.
-- The icon is a template image, which macOS recolours to suit the menu bar, and the count is its title. While an agent waits, the bees are cut out of a solid tile. The Windows tray and the Marketplace show the same bees, white on a dark tile, and the tray has the count on them.
+- The icon is a template image, which macOS recolours to suit the menu bar, and the numbers are its title. While an agent waits, the bees are cut out of a solid tile. The Windows tray and the Marketplace show the same bees, white on a dark tile, and the tray has the count on them.
 - The widget is an accessory app: no Dock icon. This must be set before the app launches. Set in Tauri's `setup`, it came after the window was made, and cards did not show over full-screen apps.
 - Starting it, showing a card and clicking a card all leave the focus where it is. For the click that takes `_setPreventsActivation:`, an undocumented call, since only an `NSPanel` can do it officially and Tauri makes none. Should it go away, a click takes the focus.
 - `acceptFirstMouse` is set, or the first click on a card would only select the window.
@@ -259,7 +262,9 @@ Checked with a real Claude Code 2.1.357 session and a real mouse: its finished c
 
 Checked with a real mouse: the icon opens and closes the list, one click on Allow reaches the hook and leaves the focus alone, a card stays while pointed at, and Quit. Checked through the accessibility interface: deny, a question's answer, and Open for a VS Code terminal and for Terminal. Also: a card goes away when the terminal answers first, hides while its VS Code terminal is on screen, and shows over a full-screen app.
 
-Checked on 2026-12-26 with made-up cards: a result and a request reach Notification Center, and each leaves it once answered or looked at. Only the program that sent them can list them: another with the same bundle identifier sees none.
+Checked on 2026-12-26 with made-up cards in 0.12.0, which sent a notification for a result too: a result and a request reach Notification Center, and each leaves it once answered or looked at. Only the program that sent them can list them: another with the same bundle identifier sees none.
+
+Checked on the same day with a made-up result, in the log of macOS: the Work Focus silenced it, and let it through as a banner once Beekeeper was among its allowed apps.
 
 Still open:
 
