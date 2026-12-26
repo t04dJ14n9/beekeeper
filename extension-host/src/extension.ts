@@ -11,6 +11,7 @@ import { addAllHooks, hookFiles, writeScripts } from './install';
 
 const run = promisify(execFile);
 const parents = new Map<number, Promise<number[]>>(); // process -> itself and its parents, which never change
+const ttys = new Map<number, Promise<string>>(); // shell -> the device of its terminal, which never changes either
 const tellFocus = new Set<number>(); // tmux clients seen without the focus. The others may always claim to have it
 
 let reporter: core.Reporter;
@@ -103,13 +104,14 @@ async function sessionOnScreen(): Promise<{ sessionId: string; sure: boolean } |
 
   const terminal = vscode.window.activeTerminal;
   if (!terminal) return undefined;
-  const { session, client } = await sessionIn(terminal, sessions);
+  const { session, client, shell } = await sessionIn(terminal, sessions);
   if (!session) return undefined;
   if (client && tellFocus.has(client.pid)) return client.focused ? { sessionId: session.sessionId, sure: true } : undefined;
   // VS Code keeps a terminal "active" while the user types in a file. Prompting the session proves otherwise.
   const usedAt = Math.max(terminalUsedAt, core.promptedAt(session.sessionId));
   if (input instanceof vscode.TabInputTerminal) return { sessionId: session.sessionId, sure: true };
-  if (usedAt < editorUsedAt) return undefined;
+  // So does input that came later, with a second to spare: the click that leaves a terminal is input to it too.
+  if (usedAt < editorUsedAt && (await inputAt(shell!)) < editorUsedAt + 1000) return undefined;
   // A click into a file moves its cursor. One into any other tab that is open already, such as a preview, goes unnoticed.
   return { sessionId: session.sessionId, sure: !tab || input instanceof vscode.TabInputText || input instanceof vscode.TabInputTextDiff };
 }
@@ -117,14 +119,21 @@ async function sessionOnScreen(): Promise<{ sessionId: string; sure: boolean } |
 /** VS Code never answers for a restored terminal whose process is gone. */
 const shellOf = (terminal: vscode.Terminal) => Promise.race([terminal.processId, new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 1000))]);
 
-async function sessionIn(terminal: vscode.Terminal, sessions: Session[]): Promise<{ session?: Session; client?: TmuxClient }> {
+async function sessionIn(terminal: vscode.Terminal, sessions: Session[]): Promise<{ session?: Session; client?: TmuxClient; shell?: number }> {
   const shell = await shellOf(terminal);
   if (!shell) return {};
   const client = (await tmuxClients()).find((c) => c.parents.includes(shell));
   const root = client ? client.panePid : shell;
   const found: Session[] = [];
   for (const session of sessions) if ((await parentsOf(session.pid)).includes(root)) found.push(session);
-  return { session: found.sort((a, b) => b.updatedAt - a.updatedAt)[0], client }; // one may be suspended behind another
+  return { session: found.sort((a, b) => b.updatedAt - a.updatedAt)[0], client, shell }; // one may be suspended behind another
+}
+
+/** When a program in this shell's terminal last read input. Claude, Codex and tmux ask for clicks into the terminal too. */
+async function inputAt(shell: number): Promise<number> {
+  if (process.platform === 'win32') return 0;
+  if (!ttys.has(shell)) ttys.set(shell, run('ps', ['-o', 'tty=', '-p', String(shell)]).then(({ stdout }) => path.join('/dev', stdout.trim()), () => ''));
+  return fs.statSync(await ttys.get(shell)!, { throwIfNoEntry: false })?.atimeMs ?? 0;
 }
 
 /** False if this window does not show the session. */

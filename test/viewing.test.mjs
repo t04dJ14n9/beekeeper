@@ -1,0 +1,94 @@
+// Runs the compiled host extension with a stand-in for VS Code and a real terminal: which session is on screen?
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import Module, { createRequire } from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
+import { after, test } from 'node:test';
+
+const WINDOWS = process.platform === 'win32';
+const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'beekeeper-')));
+process.env.HOME = process.env.USERPROFILE = home; // nothing here may touch the real one
+delete process.env.CLAUDE_CONFIG_DIR;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const listeners = {};
+const on = (name) => (listener) => ((listeners[name] = listener), { dispose() {} });
+class TabInputText {}
+class TabInputTextDiff {}
+class TabInputWebview { viewType = 'markdown.preview'; }
+class TabInputCustom {}
+class TabInputTerminal {}
+const sent = [];
+const activeTabGroup = { activeTab: { input: new TabInputText() } };
+const vscode = {
+  TabInputText, TabInputTextDiff, TabInputWebview, TabInputCustom, TabInputTerminal,
+  TextEditorSelectionChangeKind: { Keyboard: 1, Mouse: 2, Command: 3 },
+  commands: {
+    registerCommand: () => ({ dispose() {} }),
+    executeCommand: async (name, message) => name === 'beekeeper.send' && !!sent.push(message),
+  },
+  window: {
+    state: { focused: true },
+    terminals: [],
+    tabGroups: { activeTabGroup, all: [], onDidChangeTabs: on('tabs'), onDidChangeTabGroups: on('groups') },
+    onDidChangeTextEditorSelection: on('selection'),
+    onDidChangeActiveTerminal: on('terminal'),
+    onDidOpenTerminal: on('opened'),
+  },
+};
+const load = Module._load;
+Module._load = (request, ...rest) => (request === 'vscode' ? vscode : load(request, ...rest));
+
+const context = { subscriptions: [], extension: { packageJSON: { version: '0' } } };
+let script;
+after(() => {
+  for (const { dispose } of context.subscriptions) dispose();
+  if (script) process.kill(-script.pid, 'SIGKILL');
+  fs.rmSync(home, { recursive: true, force: true, maxRetries: 5 });
+});
+
+/** Waits until the last report names this session. `meanwhile` runs before each look. */
+async function reported(sessionId, meanwhile = () => {}) {
+  const last = () => sent.filter(({ type }) => type === 'viewing').at(-1);
+  for (const end = Date.now() + 15_000; Date.now() < end; await sleep(250)) {
+    meanwhile();
+    if (last()?.sessionId === sessionId) return;
+  }
+  assert.equal(last()?.sessionId, sessionId);
+}
+
+test('a session counts as on screen by where the user last was', { skip: WINDOWS }, async () => {
+  // One process stands for both the shell and the agent in it. A Mac's `script` takes no socket for its input, as Node.js
+  // would give it, so another `cat` passes that on.
+  const inside = "sh -c 'echo $$; exec cat'";
+  const command = process.platform === 'darwin' ? `script -q /dev/null ${inside}` : `script -qc "${inside.replace('$$', '\\$\\$')}" /dev/null`;
+  script = spawn('sh', ['-c', `cat | ${command}`], { stdio: ['pipe', 'pipe', 'inherit'], detached: true });
+  const pid = Number.parseInt(await new Promise((resolve) => script.stdout.setEncoding('utf8').once('data', resolve)), 10);
+  assert.ok(pid, 'no terminal');
+  fs.mkdirSync(path.join(home, '.claude', 'sessions'), { recursive: true });
+  fs.writeFileSync(path.join(home, '.claude', 'sessions', `${pid}.json`), JSON.stringify({ pid, sessionId: 's1', cwd: '/x/demo', kind: 'interactive', entrypoint: 'cli', status: 'busy', updatedAt: 1 }));
+  vscode.window.activeTerminal = { processId: Promise.resolve(pid) };
+  createRequire(import.meta.url)('../extension-host/out/extension.js').activate(context);
+
+  listeners.terminal(); // the user switches to the terminal
+  await reported('s1');
+
+  activeTabGroup.activeTab = { input: new TabInputWebview() }; // a preview is open above it. VS Code does not tell which has the focus
+  await reported(null);
+
+  activeTabGroup.activeTab = { input: new TabInputText() };
+  listeners.selection({ kind: 2 }); // a click into a file
+  await reported(null);
+
+  await reported('s1', () => script.stdin.write('\n')); // back in the terminal, as only its input shows
+
+  listeners.selection({ kind: 2 }); // and into the file again
+  await reported(null);
+
+  vscode.window.state.focused = false;
+  listeners.terminal();
+  await sleep(1200);
+  await reported(null); // another program is in front
+});
