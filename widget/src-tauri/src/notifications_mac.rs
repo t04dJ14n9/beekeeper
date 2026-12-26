@@ -1,6 +1,6 @@
 //! Tells of new cards through the notification centre of a Mac. That serves only an app bundle, and ends any other
-//! program that calls it, so without a bundle nothing is sent and the cards open by themselves.
-use std::{ptr::NonNull, sync::mpsc, time::Duration};
+//! program that calls it, so without a bundle nothing is sent.
+use std::{sync::mpsc, time::Duration};
 
 use block2::{DynBlock, RcBlock};
 use objc2::{
@@ -58,31 +58,21 @@ pub fn clear() {
     }
 }
 
-/// False if macOS does not show it, because the user has not allowed it or not decided. The cards then open instead.
+/// Returns once macOS has it, so that it can be taken back. It shows nothing that the user has not allowed.
 #[tauri::command(async)]
-pub fn notify(key: &str, title: &str, subtitle: &str, body: &str) -> bool {
-    const PATIENCE: Duration = Duration::from_secs(2);
-    let Some(center) = center() else { return false };
-
-    let (sender, status) = mpsc::channel();
-    center.getNotificationSettingsWithCompletionHandler(&RcBlock::new(move |settings: NonNull<UNNotificationSettings>| {
-        let _ = sender.send(unsafe { settings.as_ref() }.authorizationStatus());
-    }));
-    if status.recv_timeout(PATIENCE) != Ok(UNAuthorizationStatus::Authorized) {
-        return false;
-    }
-
+pub fn notify(key: &str, title: &str, subtitle: &str, body: &str) {
+    let Some(center) = center() else { return };
     let content = UNMutableNotificationContent::new();
     content.setTitle(&NSString::from_str(title));
     content.setSubtitle(&NSString::from_str(subtitle));
     content.setBody(&NSString::from_str(body));
     let request = UNNotificationRequest::requestWithIdentifier_content_trigger(&NSString::from_str(key), &content, None);
     let (sender, sent) = mpsc::channel();
-    let done = RcBlock::new(move |error: *mut NSError| {
-        let _ = sender.send(error.is_null());
+    let done = RcBlock::new(move |_: *mut NSError| {
+        let _ = sender.send(());
     });
     center.addNotificationRequest_withCompletionHandler(&request, Some(&done));
-    sent.recv_timeout(PATIENCE).unwrap_or(false)
+    let _ = sent.recv_timeout(Duration::from_secs(2));
 }
 
 /// Takes back the notification of a card that is settled.

@@ -85,7 +85,7 @@ The widget keeps the queue: questions and permissions first, then finished sessi
 News comes as a notification of the system, and the cards stay folded. A click on it goes to a finished session, or opens the card of a request. When the card is settled, its notification goes as well.
 
 - It has no Allow button, since the system cuts long texts short and nothing may be approved unseen.
-- If the user has turned them off, or not allowed them yet, the cards open by themselves.
+- The cards never open by themselves. If the user has turned notifications off, or not allowed them yet, only the number on the icon tells of a new card.
 - While the cards are open already, a new one joins them without a notification.
 - **Mac:** see [below](#mac).
 - **Windows:** the widget has no installer package, so it enters a name for its notifications under `HKCU\Software\Classes\AppUserModelId`, with the COM class that Windows calls on a click, as Microsoft's [toolkit](https://github.com/CommunityToolkit/WindowsCommunityToolkit) does. That works from the notification centre too, where the event of the notification itself may not.
@@ -251,7 +251,7 @@ How it differs from Windows:
 - The widget is an accessory app: no Dock icon. This must be set before the app launches. Set in Tauri's `setup`, it came after the window was made, and cards did not show over full-screen apps.
 - Starting it, showing a card and clicking a card all leave the focus where it is. For the click that takes `_setPreventsActivation:`, an undocumented call, since only an `NSPanel` can do it officially and Tauri makes none. Should it go away, a click takes the focus.
 - `acceptFirstMouse` is set, or the first click on a card would only select the window.
-- WebKit tells a page about the pointer only while its window has the focus. So the page asks the widget where the pointer is and how long ago the last click was, ten times a second while cards show. It sets a `hover` class, and folds after a click elsewhere, as a menu does. A card that came by itself first stays for a second, so that it is seen.
+- WebKit tells a page about the pointer only while its window has the focus. So the page asks the widget where the pointer is and how long ago the last click was, ten times a second while cards show. It sets a `hover` class, and folds after a click elsewhere, as a menu does. For the first second it stays, so that a double click on a notification does not close it.
 - The sound is made with Web Audio. Close the `AudioContext` afterwards: an open one keeps a Mac from sleeping.
 - Raising a VS Code window runs its own `code --folder-uri <uri>`. For a session in Terminal the widget selects the tab with its tty, for which macOS asks once. In other terminals it brings the app forward.
 
@@ -259,7 +259,7 @@ Checked with a real Claude Code 2.1.357 session and a real mouse: its finished c
 
 Checked with a real mouse: the icon opens and closes the list, one click on Allow reaches the hook and leaves the focus alone, a card stays while pointed at, and Quit. Checked through the accessibility interface: deny, a question's answer, and Open for a VS Code terminal and for Terminal. Also: a card goes away when the terminal answers first, hides while its VS Code terminal is on screen, and shows over a full-screen app.
 
-Checked on 2026-12-26 with made-up cards: a result and a request reach Notification Center, and each leaves it once answered or looked at. While notifications are denied, the cards open. Only the program that sent them can list them: another with the same bundle identifier sees none.
+Checked on 2026-12-26 with made-up cards: a result and a request reach Notification Center, and each leaves it once answered or looked at. Only the program that sent them can list them: another with the same bundle identifier sees none.
 
 Still open:
 

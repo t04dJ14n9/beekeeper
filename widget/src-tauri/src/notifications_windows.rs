@@ -54,7 +54,7 @@ impl IClassFactory_Impl for Factory_Impl {
 
 pub fn start(app: &AppHandle) {
     if let Ok(dir) = app.path().app_local_data_dir() {
-        let _ = register(&dir); // without it `notify` fails, and the cards open
+        let _ = register(&dir); // without it Windows shows none
     }
     clear(); // what a widget that crashed has left
     let app = app.clone();
@@ -90,18 +90,13 @@ pub fn clear() {
     let _ = ToastNotificationManager::History().and_then(|history| history.ClearWithId(&APP.into()));
 }
 
-/// False if Windows does not show it, because the user has turned these notifications off. The cards then open instead.
+/// Windows shows nothing that the user has turned off.
 #[tauri::command(async)]
-pub fn notify(key: &str, title: &str, subtitle: &str, body: &str) -> bool {
-    send(key, [title, subtitle, body]).unwrap_or(false)
+pub fn notify(key: &str, title: &str, subtitle: &str, body: &str) {
+    let _ = send(key, [title, subtitle, body]);
 }
 
-fn send(key: &str, texts: [&str; 3]) -> Result<bool> {
-    let notifier = ToastNotificationManager::CreateToastNotifierWithId(&APP.into())?;
-    // Windows knows of no setting before the first notification.
-    if notifier.Setting().is_ok_and(|setting| setting != NotificationSetting::Enabled) {
-        return Ok(false);
-    }
+fn send(key: &str, texts: [&str; 3]) -> Result<()> {
     let xml = XmlDocument::new()?;
     xml.LoadXml(h!("<toast><visual><binding template='ToastGeneric'><text/><text/><text/></binding></visual><audio silent='true'/></toast>"))?;
     xml.DocumentElement()?.SetAttribute(h!("launch"), &key.into())?;
@@ -113,8 +108,7 @@ fn send(key: &str, texts: [&str; 3]) -> Result<bool> {
     let toast = ToastNotification::CreateToastNotification(&xml)?;
     toast.SetTag(&tag(key))?;
     toast.SetGroup(&GROUP.into())?;
-    notifier.Show(&toast)?;
-    Ok(true)
+    ToastNotificationManager::CreateToastNotifierWithId(&APP.into())?.Show(&toast)
 }
 
 /// Takes back the notification of a card that is settled.
@@ -170,8 +164,8 @@ mod tests {
             all.into_iter().map(|toast| toast.Content().unwrap().GetXml().unwrap().to_string()).collect()
         };
         clear();
-        assert!(send(r#"["host","1"]"#, ["Fix <b>it</b> & go", "demo · host", "Allow Bash? echo \u{1b}[1m\nnext"]).unwrap());
-        assert!(send(r#"["host","2"]"#, ["Other", "demo · host", "Done"]).unwrap());
+        send(r#"["host","1"]"#, ["Fix <b>it</b> & go", "demo · host", "Allow Bash? echo \u{1b}[1m\nnext"]).unwrap();
+        send(r#"["host","2"]"#, ["Other", "demo · host", "Done"]).unwrap();
         let shown = held();
         assert_eq!(shown.len(), 2, "{shown:?}");
         assert!(shown.iter().any(|xml| xml.contains("Fix &lt;b&gt;it&lt;/b&gt; &amp; go")), "{shown:?}");

@@ -114,16 +114,13 @@ function receive(message) {
   }
 }
 
-/** Tells the user of a card in a notification. If the system shows none, the cards open by themselves. */
+/** Tells the user of a card in a notification, unless the cards are open. They open only when the user asks for them. */
 async function announce(key) {
   const { message } = cards.get(key);
   update();
-  if (hidden) {
-    const sent = await invoke('notify', { key, title: message.title, subtitle: from(message), body: summary(message) });
-    if (!cards.has(key)) return invoke('unnotify', { key }); // settled meanwhile
-    if (sent) return;
-  }
-  return open();
+  if (!hidden) return open(); // for a little longer
+  await invoke('notify', { key, title: message.title, subtitle: from(message), body: summary(message) });
+  if (!cards.has(key)) invoke('unnotify', { key }); // settled meanwhile
 }
 
 // Only the start: a request can be allowed on its card alone, where all of it shows.
@@ -372,7 +369,7 @@ async function followPointer() {
   const last = performance.now() - clicked * 1000;
   if (last > clickedAt + 100) { // a new click, and not one on the page
     clickedAt = last;
-    // As with a menu, a click elsewhere closes it. A card that came by itself stays long enough to be seen.
+    // As with a menu, a click elsewhere closes it. The second click of a double click on a notification does not.
     if (!at && !onIcon && last > openedAt + (expanded ? 0 : 1000)) fold();
   }
   const now = [];
