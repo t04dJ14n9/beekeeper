@@ -110,8 +110,27 @@ function receive(message) {
   else {
     ring(message.type !== 'finished');
     // Not while the user reads there: Allow would come to where another line was.
-    open().then(() => panel.matches(':hover, .hover') || element.scrollIntoView({ block: 'nearest' }));
+    announce(key).then(() => panel.matches(':hover, .hover') || element.scrollIntoView({ block: 'nearest' }));
   }
+}
+
+/** Tells the user of a card in a notification. If the system shows none, the cards open by themselves. */
+async function announce(key) {
+  const { message } = cards.get(key);
+  update();
+  if (hidden) {
+    const sent = await invoke('notify', { key, title: message.title, subtitle: from(message), body: summary(message) });
+    if (!cards.has(key)) return invoke('unnotify', { key }); // settled meanwhile
+    if (sent) return;
+  }
+  return open();
+}
+
+// Only the start: a request can be allowed on its card alone, where all of it shows.
+function summary({ type, text, questions, tool, detail }) {
+  const all = type === 'finished' ? markdown(text).map((node) => node.textContent).join('\n')
+    : type === 'question' ? questions.map(({ question }) => question).join('\n') : `Allow ${tool}? ${detail}`;
+  return all.trim().slice(0, 300);
 }
 
 function ring(waiting) {
@@ -124,14 +143,15 @@ function ring(waiting) {
 
 // Seeing a session takes its result out of the queue. Its question only hides, until you look away.
 function look({ type, connection, host, sessionId }) {
-  const hidden = [...cards.values()].filter(({ message }) => onScreen(message));
+  const hidden = [...cards].filter(([, { message }]) => onScreen(message));
   if (type === 'viewing' && sessionId) viewing.set(connection, sessionOf({ host, sessionId }));
   else viewing.delete(connection);
   for (const [key, { message }] of cards) {
     if (message.type === 'finished' && onScreen(message)) reply(key, { type: 'dismiss' }); // seen
+    else if (onScreen(message)) invoke('unnotify', { key });
   }
-  if (hidden.some(({ message }) => !onScreen(message))) open();
-  else update();
+  update();
+  for (const [key, { message }] of hidden) if (cards.has(key) && !onScreen(message)) announce(key);
 }
 
 function card(key, message, content) {
@@ -158,12 +178,14 @@ const from = ({ agent, project, host }) => `${AGENTS[agent] ?? ''}${project} · 
 
 function openButton(key, keep) {
   const button = el('button', { textContent: 'Open' });
-  button.onclick = () => {
-    const { message } = cards.get(key);
-    openInApp({ ...message, name: message.title });
-    reply(key, { type: 'reveal' }, keep);
-  };
+  button.onclick = () => openSession(key, keep);
   return button;
+}
+
+function openSession(key, keep) {
+  const { message } = cards.get(key);
+  openInApp({ ...message, name: message.title });
+  reply(key, { type: 'reveal' }, keep);
 }
 
 // What VS Code cannot open: threads of the Codex desktop app, and this PC's plain terminals.
@@ -249,7 +271,7 @@ async function reply(key, message, keep = false) {
   if (!delivered && !['dismiss', 'seen'].includes(message.type)) {
     element.querySelector('.error')?.remove();
     element.append(el('p', { className: 'error', textContent: 'VS Code is not connected. Answer in the terminal.' }));
-    update().then(() => element.lastChild.scrollIntoView({ block: 'center' }));
+    open().then(() => element.lastChild.scrollIntoView({ block: 'center' }));
   } else if (!keep) {
     remove(key);
   }
@@ -258,6 +280,7 @@ async function reply(key, message, keep = false) {
 function remove(key) {
   cards.get(key)?.element.remove();
   if (!cards.delete(key)) return;
+  invoke('unnotify', { key });
   if (!folded) startCountdown(); // the window may have shrunk away from the pointer
   update();
 }
@@ -329,6 +352,7 @@ function update() {
   if (expanded) listSessions();
   const hide = folded || (count === 0 && !expanded && notice.hidden);
   hidden = hide;
+  if (hide) folded = true;
   const placed = hide ? invoke('hide') : fit();
   const now = JSON.stringify([hide, content.offsetHeight, queue.map(({ message }) => keyOf(message))]);
   if (now !== layout) movedAt = performance.now();
@@ -425,6 +449,11 @@ panel.addEventListener('click', (event) => {
 
 await listen('message', ({ payload }) => receive(payload));
 await listen('icon-moved', update);
+await listen('notification', ({ payload: key }) => {
+  const clicked = cards.get(key);
+  if (clicked?.message.type === 'finished') openSession(key, false);
+  else if (clicked) open().then(() => clicked.element.scrollIntoView({ block: 'nearest' }));
+});
 await listen('open', () => (MAC && expanded ? fold() : showEverything())); // a second click closes it, as with a menu
 update();
 await invoke('ready');

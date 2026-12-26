@@ -80,6 +80,16 @@ The widget keeps the queue: questions and permissions first, then finished sessi
 - A new result replaces the older one from the same session.
 - Its card shows the session's name, the user's last message on one line, and the result. The name is the one that the agent gave the session, or else its first prompt. Claude runs `UserPromptSubmit` for turns it starts by itself too, with a prompt such as `<task-notification>…`. The hook skips those: they are not the user's words, and do not show that the user is at the terminal.
 
+### Notifications
+
+News comes as a notification of the system, and the cards stay folded. A click on it goes to a finished session, or opens the card of a request. When the card is settled, its notification goes as well.
+
+- It has no Allow button, since the system cuts long texts short and nothing may be approved unseen.
+- If the user has turned them off, or not allowed them yet, the cards open by themselves.
+- While the cards are open already, a new one joins them without a notification.
+- **Mac:** see [below](#mac).
+- **Windows:** the widget has no installer package, so it enters a name for its notifications under `HKCU\Software\Classes\AppUserModelId`, with the COM class that Windows calls on a click, as Microsoft's [toolkit](https://github.com/CommunityToolkit/WindowsCommunityToolkit) does. That works from the notification centre too, where the event of the notification itself may not.
+
 ### Size
 
 The user resizes the panel by its left and right sides and by the edge away from the icon. The page does this with pointer capture, not with the system's own resizing, which could take the focus. It keeps the size in `localStorage`.
@@ -91,7 +101,7 @@ The user resizes the panel by its left and right sides and by the edge away from
 The host extension reports a session as viewed only when all of these hold. If unsure it reports none, since an extra card is better than a missed question.
 
 1. `window.state` has `focused`. It ignores `active`, which turns false after a minute without input: watching a long run is still viewing, and after a break the result is still on screen.
-2. The session runs in `window.activeTerminal`. VS Code keeps that set while the user types in a file, so typing in an editor or choosing another tab cancels it, until the user switches terminals or prompts the session. VS Code does not tell of a click into a preview, picture, settings or browser tab that is open already, nor whether the terminal has the focus. So while the active tab is one of these, cards show even if the user is at the terminal. It still counts as looking there for Codex, which would otherwise never ask by itself.
+2. The session runs in `window.activeTerminal`. VS Code keeps that set while the user types in a file, so typing in an editor or choosing another tab cancels it, until the user switches terminals, prompts the session or comes back to its terminal. VS Code does not tell of the last, but the access time of the terminal's tty does: Claude asks for clicks into the terminal as input, and output does not change that time. The click that leaves the terminal is input too, so it counts only a second after the editor was used. Linux keeps the time to within 8 seconds, so a quick return may go unnoticed. VS Code does not tell of a click into a preview, picture, settings or browser tab that is open already, nor whether the terminal has the focus. So while the active tab is one of these, cards show even if the user is at the terminal. It still counts as looking there for Codex, which would otherwise never ask by itself.
 3. In tmux, its pane is the active one for that terminal's own client. With tmux's `focus-events` on, its client also tells whether the terminal has the keyboard focus, and that settles the question in place of rule 2. With it off, the `focused` flag is always set, so it counts only for a client that was seen without it. tmux asks the terminal for this when a client attaches (tested with 3.4), so one that was attached before must attach again.
 
 For a plain terminal, the widget compares the title of the foreground window with the names of the PC's sessions.
@@ -235,6 +245,7 @@ Tested on 2026-12-23 with macOS 27.3 on Apple silicon, three displays and VS Cod
 
 How it differs from Windows:
 
+- macOS sends notifications (`UNUserNotificationCenter`) only for an app bundle and ends a bare program that asks, so the widget is packed as `Beekeeper.app`, signed ad hoc. Its bundle identifier is in `Info.plist`. The identifier in `tauri.conf.json` names the data folder and must stay.
 - Cards hang from the menu bar icon, on the screen in use. On Windows they open on the primary monitor.
 - The icon is a template image, which macOS recolours to suit the menu bar, and the count is its title. While an agent waits, the bees are cut out of a solid tile. The Windows tray and the Marketplace show the same bees, white on a dark tile, and the tray has the count on them.
 - The widget is an accessory app: no Dock icon. This must be set before the app launches. Set in Tauri's `setup`, it came after the window was made, and cards did not show over full-screen apps.
@@ -248,8 +259,11 @@ Checked with a real Claude Code 2.1.357 session and a real mouse: its finished c
 
 Checked with a real mouse: the icon opens and closes the list, one click on Allow reaches the hook and leaves the focus alone, a card stays while pointed at, and Quit. Checked through the accessibility interface: deny, a question's answer, and Open for a VS Code terminal and for Terminal. Also: a card goes away when the terminal answers first, hides while its VS Code terminal is on screen, and shows over a full-screen app.
 
+Checked on 2026-12-26 with made-up cards: a result and a request reach Notification Center, and each leaves it once answered or looked at. While notifications are denied, the cards open. Only the program that sent them can list them: another with the same bundle identifier sees none.
+
 Still open:
 
+- A real click on a notification, and whether it takes the focus.
 - Allowing a real agent's command, real Codex and Cursor sessions, and monitors with different scales side by side.
 - Resizing the panel. The pointer may keep its usual shape at the edges, since the window never has the focus.
 - Hiding cards for a plain terminal on screen, which needs a permission from the user. Picking the window in terminals other than Terminal, and tmux outside VS Code.

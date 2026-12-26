@@ -23,6 +23,10 @@ use tauri::{LogicalPosition, LogicalSize};
 #[cfg(not(target_os = "macos"))]
 use tauri::{PhysicalPosition, PhysicalRect, PhysicalSize};
 
+#[cfg_attr(windows, path = "notifications_windows.rs")]
+#[cfg_attr(target_os = "macos", path = "notifications_mac.rs")]
+mod notifications;
+
 /// Long enough for a VS Code window to reload.
 const EXIT_AFTER_SECONDS: u32 = 15;
 
@@ -147,8 +151,9 @@ fn answer(app: &AppHandle, number: u64, message: Value) -> std::io::Result<()> {
 
 /// Reports the Claude sessions on this PC, so that they show up with no VS Code open.
 fn start_local_reporter(port: u16, token: &str) {
-    // The extension brings its own copy. The standalone widget has written one.
-    let beside = std::env::current_exe().ok().map(|exe| exe.with_file_name("standalone.js")).filter(|file| file.exists());
+    // The extension brings its own copy, on a Mac beside the app bundle. The standalone widget has written one.
+    let level = if cfg!(target_os = "macos") { 4 } else { 1 };
+    let beside = std::env::current_exe().ok().and_then(|exe| Some(exe.ancestors().nth(level)?.join("standalone.js"))).filter(|file| file.exists());
     let Some(script) = beside.or_else(|| Some(standalone::folder()?.join("standalone.js"))) else {
         return;
     };
@@ -826,7 +831,7 @@ fn main() {
     let mut app = builder
         .manage(Clients::default())
         .manage(View::default())
-        .invoke_handler(tauri::generate_handler![ready, foreground_title, open_codex_thread, raise_terminal, send, show, hide, pointer, set_tray])
+        .invoke_handler(tauri::generate_handler![ready, foreground_title, open_codex_thread, raise_terminal, send, show, hide, pointer, set_tray, notifications::notify, notifications::unnotify])
         .setup(|app| {
             #[cfg(target_os = "macos")]
             {
@@ -842,6 +847,7 @@ fn main() {
                 std::process::exit(0);
             };
             app.manage(lock);
+            notifications::start(app.handle());
             let handle = app.handle().clone();
             if standalone::is_on() {
                 standalone::write_scripts();
@@ -910,6 +916,7 @@ fn main() {
     app.set_activation_policy(tauri::ActivationPolicy::Accessory);
     app.run(|app, event| {
         if let RunEvent::Exit = event {
+            notifications::clear(); // they lead nowhere without the widget
             if let Ok(dir) = app.path().app_local_data_dir() {
                 let _ = fs::remove_file(dir.join("endpoint.json"));
             }

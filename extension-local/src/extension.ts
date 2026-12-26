@@ -37,7 +37,7 @@ export function activate(context: vscode.ExtensionContext): void {
   raiseScript = context.asAbsolutePath('raise.ps1');
   version = context.extension.packageJSON.version;
   hostPackage = context.asAbsolutePath('bin/beekeeper-host.vsix');
-  widgetPath = context.asAbsolutePath(`bin/agent-notifier-widget${MAC ? '' : '.exe'}`);
+  widgetPath = context.asAbsolutePath(MAC ? 'bin/Beekeeper.app/Contents/MacOS/agent-notifier-widget' : 'bin/agent-notifier-widget.exe');
   context.subscriptions.push(
     // Called by the host extension. False means the widget did not get the message.
     vscode.commands.registerCommand('beekeeper.send', async (message: ToWidget) => {

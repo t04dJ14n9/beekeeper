@@ -10,7 +10,8 @@ import { fileURLToPath } from 'node:url';
 const windows = process.platform === 'win32';
 const data = windows ? process.env.LOCALAPPDATA : join(homedir(), 'Library', 'Application Support');
 const endpoint = join(data, 'agent-notifier', 'endpoint.json');
-const widget = fileURLToPath(new URL(`../src-tauri/target/release/agent-notifier-widget${windows ? '.exe' : ''}`, import.meta.url));
+const program = windows ? 'agent-notifier-widget.exe' : 'bundle/macos/Beekeeper.app/Contents/MacOS/agent-notifier-widget';
+const widget = fileURLToPath(new URL(`../src-tauri/target/release/${program}`, import.meta.url));
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function until(what, condition, seconds) {

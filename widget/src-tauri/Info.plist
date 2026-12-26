@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- macOS keeps the user's choice about notifications under this name. The one in tauri.conf.json names the data folder. -->
+	<key>CFBundleIdentifier</key>
+	<string>io.github.t04dj14n9.beekeeper</string>
+	<key>LSUIElement</key>
+	<true/>
+</dict>
+</plist>

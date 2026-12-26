@@ -8,10 +8,10 @@ An agent notifier to better swarm it: one small cross-platform widget for all yo
 
 - **Answers from the card.** Allow or deny a command, or pick from a question's options. The card never takes your keyboard focus.
 - **Queues what you missed.** Requests come first, then finished sessions you have not looked at. Nothing pops up for a session already on your screen (on a Mac, only for sessions in VS Code so far). Only the latest shows in full. Click an earlier one to unfold it.
-- **Knows what you have read.** Going to a session in VS Code removes its result. VS Code does not tell of a click into a terminal that was the active one already, or away from it into a preview or settings tab, so then the card stays or comes anyway. In tmux it knows, with `set -s focus-events on` in `~/.tmux.conf`. Attach again after you add it.
+- **Knows what you have read.** Going to a session in VS Code removes its result. VS Code does not tell of a click into a terminal that was the active one already, or away from it into a preview or settings tab, so while a preview or settings tab is open the card stays or comes anyway. In tmux it knows, with `set -s focus-events on` in `~/.tmux.conf`. Attach again after you add it.
 - **Lists every session.** Click the menu bar icon on a Mac. On Windows, click the tray icon. Or run **Beekeeper: Show Sessions** from the Command Palette.
 - **Goes there.** Click a session to bring up its VS Code terminal, tmux pane, chat, or tab in Windows Terminal or the Mac's Terminal. For other terminals on a Mac it brings up the app, not the exact window.
-- **Stays out of the way.** Cards fold after 10 seconds, or when you click Hide. On a Mac also when you click another window.
+- **Stays out of the way.** News comes as a normal notification of Windows or macOS. Click it to go to a finished session, or to open the card of a request. If you do not allow Beekeeper's notifications, the cards open by themselves. Open cards fold after 10 seconds, or when you click Hide, and on a Mac also when you click another window.
 - **Fits your screen.** Drag an edge or a corner to resize it. It remembers the size.
 - **Easy to read.** Results, plans and questions show as formatted Markdown. Commands show exactly as they will run.
 - **Makes a sound, if you like.** Turn on `beekeeper.sound` for two soft notes: rising when an agent waits for you, falling when one has finished.
@@ -124,7 +124,7 @@ Up to 0.7.0 the hooks were in `~/.agent-notifier`. Those entries keep working. A
 
 ## Uninstall
 
-Uninstall the extension and restart VS Code: it then removes its hooks from this computer. On each SSH host, uninstall **Beekeeper (host)**, run **Remote-SSH: Kill VS Code Server on Host...** and connect once more. Afterwards you can delete `~/.beekeeper`, and `~/.agent-notifier` from before 0.7.1.
+Uninstall the extension and restart VS Code: it then removes its hooks from this computer. On each SSH host, uninstall **Beekeeper (host)**, run **Remote-SSH: Kill VS Code Server on Host...** and connect once more. Afterwards you can delete `~/.beekeeper`, and `~/.agent-notifier` from before 0.7.1. On Windows, `t04dj14n9.beekeeper` in the registry under `HKCU\Software\Classes\AppUserModelId`, which gives the notifications their name, can go too.
 
 To do it by hand, or if you only disable the extension, delete the entries whose command contains `.beekeeper/hook`, or `.agent-notifier/hook` from before 0.7.1, from `~/.claude/settings.json`, `~/.codex/hooks.json` and `~/.cursor/hooks.json`.
 
