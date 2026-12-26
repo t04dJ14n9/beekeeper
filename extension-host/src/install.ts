@@ -11,7 +11,7 @@ interface Hook { type?: string; command: string; timeout?: number; statusMessage
 interface Group { hooks?: Hook[] }
 
 const COMMON_EVENTS = { Stop: 10, UserPromptSubmit: 10, SessionEnd: 10, PermissionRequest: 86400 }; // seconds
-const CLAUDE_EVENTS = { ...COMMON_EVENTS, StopFailure: 10 };
+const CLAUDE_EVENTS = { ...COMMON_EVENTS, StopFailure: 10, Interrupt: 10 };
 const CODEX_EVENTS = { ...COMMON_EVENTS, SessionStart: 10, SessionEnd: 3, Interrupt: 3 }; // 3 is the most Codex allows for these two
 const CURSOR_EVENTS = ['sessionStart', 'beforeSubmitPrompt', 'afterAgentResponse', 'stop', 'sessionEnd'];
 

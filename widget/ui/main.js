@@ -24,6 +24,7 @@ const sessionList = document.getElementById('sessions');
 const notice = document.getElementById('notice');
 let localHost; // this PC, once its own reporter has connected
 let expanded = false; // opened by the user, so it stays when nothing is left to answer or read
+const waits = new Map(); // session that waits for the user -> the timer of its notification, if it had no card
 const viewing = new Map(); // VS Code window's connection -> the session on screen there
 let folded = false;
 let timer;
@@ -65,6 +66,7 @@ function receive(message) {
   }
   if (message.type === 'sessions') {
     reports.set(message.connection, message);
+    tellWaiting();
     update();
     return;
   }
@@ -108,22 +110,47 @@ function receive(message) {
   update();
   if (onScreen(message)) return;
   ring(message.type !== 'finished');
-  if (message.type === 'finished') return; // the list and the icon tell of it
   announce(key);
+  if (message.type === 'finished') return;
   // Not while the user reads there: Allow would come to where another line was.
   if (!hidden && !panel.matches(':hover, .hover')) open().then(() => element.scrollIntoView({ block: 'nearest' }));
 }
 
-/** Tells the user of a request in a notification. The list opens only when the user asks for it. */
+/** Tells the user of a card in a notification. The list opens only when the user asks for it. */
 async function announce(key) {
   const { message } = cards.get(key);
   await invoke('notify', { key, title: message.title, subtitle: from(message), body: summary(message) });
   if (!cards.has(key) || onScreen(message)) invoke('unnotify', { key }); // settled or seen meanwhile
 }
 
+const hasRequest = (session) => [...cards.values()].some(({ message }) => message.type !== 'finished' && sessionOf(message) === session);
+
+/**
+ * Tells of a session that waits for something no hook tells of, such as a form of an MCP server. When a hook does, its
+ * card comes at about the same time as the status, so this gives it a moment.
+ */
+function tellWaiting() {
+  const all = liveSessions();
+  for (const [key, timer] of waits) {
+    if (all.get(key)?.status === 'waiting') continue;
+    clearTimeout(timer);
+    waits.delete(key);
+    invoke('unnotify', { key });
+  }
+  for (const [key, session] of all) {
+    if (session.status !== 'waiting' || waits.has(key)) continue;
+    waits.set(key, hasRequest(key) ? undefined : setTimeout(() => {
+      if (hasRequest(key) || onScreen(session)) return;
+      ring(true);
+      invoke('notify', { key, title: session.name, subtitle: from(session), body: 'Waiting for you' });
+    }, 2000));
+  }
+}
+
 // Only the start: a request can be allowed on its card alone, where all of it shows.
-function summary({ type, questions, tool, detail }) {
-  const all = type === 'question' ? questions.map(({ question }) => question).join('\n') : `Allow ${tool}? ${detail}`;
+function summary({ type, text, questions, tool, detail }) {
+  const all = type === 'finished' ? markdown(text).map((node) => node.textContent).join('\n') || 'Stopped without an answer'
+    : type === 'question' ? questions.map(({ question }) => question).join('\n') : `Allow ${tool}? ${detail}`;
   return all.trim().slice(0, 300);
 }
 
@@ -144,6 +171,7 @@ function look({ type, connection, host, sessionId }) {
     if (message.type === 'finished' && onScreen(message)) reply(key, { type: 'dismiss' }); // seen
     else if (onScreen(message)) invoke('unnotify', { key });
   }
+  for (const key of waits.keys()) if ([...viewing.values()].includes(key)) invoke('unnotify', { key });
   update();
   for (const [key, { message }] of hidden) if (cards.has(key) && !onScreen(message)) announce(key);
 }
@@ -180,6 +208,11 @@ function openSession(key, keep) {
   const { message } = cards.get(key);
   openInApp({ ...message, name: message.title });
   reply(key, { type: 'reveal' }, keep);
+}
+
+function goTo(session) {
+  openInApp(session);
+  invoke('send', { message: { type: 'reveal', host: session.host, sessionId: session.sessionId } });
 }
 
 // What VS Code cannot open: threads of the Codex desktop app, and this PC's plain terminals.
@@ -317,8 +350,7 @@ function listSessions(all, carded) {
       el('span', { className: 'name', textContent: session.name }),
       el('span', { className: 'from', textContent: from(session) }));
     row.onclick = () => {
-      openInApp(session);
-      invoke('send', { message: { type: 'reveal', host: session.host, sessionId: session.sessionId } });
+      goTo(session);
       fold();
     };
     return row;
@@ -452,7 +484,9 @@ await listen('message', ({ payload }) => receive(payload));
 await listen('icon-moved', update);
 await listen('notification', ({ payload: key }) => {
   const clicked = cards.get(key);
-  if (clicked) open().then(() => clicked.element.scrollIntoView({ block: 'nearest' }));
+  if (clicked?.message.type === 'finished') openSession(key, false);
+  else if (clicked) open().then(() => clicked.element.scrollIntoView({ block: 'nearest' }));
+  else if (waits.has(key)) goTo(liveSessions().get(key));
 });
 await listen('open', () => (MAC && !hidden ? fold() : showEverything())); // a second click closes it, as with a menu
 update();

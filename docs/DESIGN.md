@@ -23,7 +23,7 @@ graph LR
   R <-->|VS Code commands| U
 ```
 
-- **`extension-host/src/hook.ts`:** Claude runs it for `Stop`, `UserPromptSubmit`, `SessionEnd` and `PermissionRequest`. It writes an item file. For a permission request it then waits for an answer file, or for the session to stop waiting. On the PC it starts the widget when nothing else has.
+- **`extension-host/src/hook.ts`:** Claude runs it for `Stop`, `StopFailure`, `Interrupt`, `UserPromptSubmit`, `SessionEnd` and `PermissionRequest`. It writes an item file. For a permission request it then waits for an answer file, or for the session to stop waiting. On the PC it starts the widget when nothing else has.
 - **`extension-host/src/core.ts`:** the reporter. It watches the item files and Claude's session files, and sends changes. It runs in the host extension, and in `standalone.js` for the PC. Several copies can run at once.
 - **`extension-host/src/extension.ts`** (`extensionKind: ["workspace"]`): the reporter, plus what only VS Code knows: which session is on screen, and how to open one.
 - **`extension-local/`** (`extensionKind: ["ui"]`): starts one widget for all windows, relays messages and raises its window. VS Code routes `executeCommand` between the two sides, so no extra SSH tunnel is needed.
@@ -84,11 +84,11 @@ The widget keeps the queue: questions and permissions first, then finished sessi
 
 ### Notifications
 
-A request comes as a notification of the system, and highlighted in the list. A click on the notification opens the list there. When the request is settled, its notification goes as well. A finished session sends none: with many agents at work that was a constant interruption. Only the icon and the list tell of it, and the sound, if it is on.
+A request comes as a notification of the system, and highlighted in the list. A click on the notification opens the list there. When the request is settled, its notification goes as well. A session that has finished, failed or was interrupted sends one too, which leads to the session and goes once the user has seen it. So does a session that has waited for 2 seconds without a request, as when it asks something that no hook tells of.
 
 - It has no Allow button, since the system cuts long texts short and nothing may be approved unseen.
-- The list never opens by itself. If the user has turned notifications off, or not allowed them yet, or a Focus on the Mac silences them, only the icon tells of a request.
-- A request sends its notification while the list is open too, since the list may close before the user looks.
+- The list never opens by itself. If the user has turned notifications off, or not allowed them yet, or a Focus on the Mac silences them, only the icon tells of news.
+- A notification comes while the list is open too, since the list may close before the user looks.
 - **Mac:** see [below](#mac).
 - **Windows:** the widget has no installer package, so it enters a name for its notifications under `HKCU\Software\Classes\AppUserModelId`, with the COM class that Windows calls on a click, as Microsoft's [toolkit](https://github.com/CommunityToolkit/WindowsCommunityToolkit) does. That works from the notification centre too, where the event of the notification itself may not.
 
@@ -179,7 +179,7 @@ Answer to a question. Return the whole original `tool_input` with `answers` adde
 - Multi-select answers are the labels joined with `, `. That separator was tested only through `PreToolUse`.
 - Permission: `"behavior":"allow"`, or `"behavior":"deny"` with `"message"`. To allow a plan (`ExitPlanMode`), return its `tool_input` as `updatedInput`, or Claude ignores the answer.
 - `PermissionRequest` input has no `tool_use_id`, so make your own request id.
-- `Stop` input includes `last_assistant_message`, which is the result text, and `background_tasks`. While that lists a `subagent` or `workflow`, Claude only pauses and goes on by itself, so there is no card. An API error or a usage limit brings `StopFailure` instead.
+- `Stop` input includes `last_assistant_message`, which is the result text, and `background_tasks`. While that lists a `subagent` or `workflow`, Claude only pauses and goes on by itself, so there is no card. An API error or a usage limit brings `StopFailure` instead, and an interruption `Interrupt`, from Claude Code 2.1.335 on.
 - The default timeout for command hooks is 600 seconds.
 
 Source: [Claude Code hooks](https://code.claude.com/docs/en/hooks).
@@ -204,7 +204,7 @@ Tested with Codex 0.180.0 on Linux, and with the Codex in the VS Code extension 
 - `PermissionRequest` also fires when `approvals_reviewer` is `auto_review`. The hook reads that from the transcript and does nothing.
 - Codex has no file of running sessions. The hook keeps `~/.beekeeper/agents/<session id>.json` with the pid of the Codex process.
 - The first line of the transcript says who started the thread. Threads from `codex exec`, other programs and subagents are ignored.
-- No hook fires for Codex's multiple-choice questions, so they raise no card.
+- No hook fires for Codex's multiple-choice questions, so they raise no card. Its [documentation](https://developers.openai.com/codex/hooks) names none for a turn that fails, as at a usage limit, either.
 
 - For tests, turn your own trusted hooks off with `-c hooks.state={...enabled=false}`. Codex waits for every matching hook, so a real card would hold up the test.
 

@@ -1,5 +1,5 @@
-// Claude Code runs this for Stop, UserPromptSubmit, SessionEnd and PermissionRequest.
-// Codex runs it with the argument `codex`, and also for SessionStart and Interrupt.
+// Claude Code runs this for Stop, StopFailure, Interrupt, UserPromptSubmit, SessionEnd and PermissionRequest.
+// Codex runs it with the argument `codex`, and also for SessionStart, but has no StopFailure.
 // Cursor's CLI runs it with the argument `cursor`, for its own events.
 // Whatever goes wrong, it prints nothing, and the agent asks as usual.
 import { spawn } from 'node:child_process';
@@ -32,6 +32,7 @@ interface Input {
 }
 
 const LONGEST = 20_000; // characters of a request on a card
+const INTERRUPTED = 'Interrupted.'; // the hook brings no text of its own
 const PREVIEW = 200; // characters of the user's last prompt on a card
 const WRAPPING = /^\s*# [^]*\n## My request[^\n]*:\s*/; // what the Codex app puts before a prompt, such as selected text
 
@@ -61,9 +62,9 @@ async function main() {
     if (input.hook_event_name === 'SessionEnd') fs.rmSync(promptFile(sessionId), { force: true });
     // Claude also stops while its background agents work, and goes on by itself. An API error brings its own event.
     const paused = input.background_tasks?.some(({ type }) => type === 'subagent' || type === 'workflow');
-    const ended = /^Stop(Failure)?$/.test(input.hook_event_name) && !paused && session();
+    const ended = /^(Stop|StopFailure|Interrupt)$/.test(input.hook_event_name) && !paused && session();
     if (ended) {
-      save({ ...item, type: 'finished', title: ended.name ?? project, prompt: core.readJson(promptFile(sessionId)), text: input.last_assistant_message ?? '' });
+      save({ ...item, type: 'finished', title: ended.name ?? project, prompt: core.readJson(promptFile(sessionId)), text: input.last_assistant_message ?? (input.hook_event_name === 'Interrupt' ? INTERRUPTED : '') });
       startWidget();
     }
     return;
@@ -117,6 +118,7 @@ async function codex(input: Input): Promise<void> {
   }, event === 'SessionStart', (chain) => chain.find(({ program }) => /(^|[\\/])codex(\.exe)?$/i.test(program)));
   if (!session) return;
   if (event === 'Stop') return finish(session, input.last_assistant_message);
+  if (event === 'Interrupt') return finish(session, INTERRUPTED);
   if (event !== 'PermissionRequest') return clear(sessionId);
 
   // With automatic review nobody is asked.

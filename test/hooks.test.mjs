@@ -234,6 +234,12 @@ test('a turn that ends in an error leaves a card', async () => {
   assert.equal(home.items()[0].text, 'API Error: rate limit');
 });
 
+test('an interrupted turn leaves a card', async () => {
+  const home = new Home().ready().claude();
+  await home.hook({ hook_event_name: 'Interrupt', source: 'user', reason: 'stop' }).done;
+  assert.deepEqual(home.items().map((card) => [card.type, card.text]), [['finished', 'Interrupted.']]);
+});
+
 test('an API error of a subagent leaves the session alone', async () => {
   const home = new Home().ready().claude();
   await home.hook({ hook_event_name: 'StopFailure', agent_id: 'a1', last_assistant_message: 'API Error: overloaded' }).done;
@@ -413,6 +419,9 @@ test('the card of a finished Codex session shows the request without what its ap
     await send('Stop', { last_assistant_message: 'Done' });
     assert.deepEqual(home.items().map((card) => card.prompt), [shown]);
   }
+  await send('UserPromptSubmit', { prompt: 'Go on' });
+  await send('Interrupt');
+  assert.deepEqual(home.items().map((card) => [card.prompt, card.text]), [['Go on', 'Interrupted.']]);
 });
 
 test('when the widget leaves, Codex asks by itself and a card still leads there', { skip: WINDOWS }, async () => {

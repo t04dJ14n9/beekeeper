@@ -11,7 +11,7 @@ An agent notifier to better swarm it: one small cross-platform widget for all yo
 - **Counts them on the icon.** `2/5` in the menu bar of a Mac means that two of five sessions have something for you, and `5` that none has. The tray icon on Windows shows only the first number. The icon changes while an agent waits for you.
 - **Knows what you have read.** Going to a session in VS Code marks its result as read, and nothing is sent for a session already on your screen (on a Mac, only for sessions in VS Code so far). VS Code does not tell of a click into a terminal that was the active one already, or away from it into a preview or settings tab, so while a preview or settings tab is open the card stays or comes anyway. In tmux it knows, with `set -s focus-events on` in `~/.tmux.conf`. Attach again after you add it.
 - **Goes there.** Click a session to bring up its VS Code terminal, tmux pane, chat, or tab in Windows Terminal or the Mac's Terminal. For other terminals on a Mac it brings up the app, not the exact window.
-- **Stays out of the way.** Only a request sends a notification of Windows or macOS. Click it to open the request in the list. A finished session just shows on the icon and in the list. The list never opens by itself: if you do not allow Beekeeper's notifications, or a Focus on your Mac silences them, only the icon tells you. The list closes after 10 seconds, or when you click Hide, and on a Mac also when you click another window.
+- **Stays out of the way.** You get a normal notification of Windows or macOS whenever a session has finished, was interrupted or needs you. Click it to go to the session, or to open a request in the list. The list never opens by itself: if you do not allow Beekeeper's notifications, or a Focus on your Mac silences them, only the icon tells you. The list closes after 10 seconds, or when you click Hide, and on a Mac also when you click another window.
 - **Fits your screen.** Drag an edge or a corner to resize it. It remembers the size.
 - **Easy to read.** Results, plans and questions show as formatted Markdown. Commands show exactly as they will run.
 - **Makes a sound, if you like.** Turn on `beekeeper.sound` for two soft notes: rising when an agent waits for you, falling when one has finished.
@@ -29,7 +29,7 @@ On a Mac the list hangs from the menu bar icon, and on Windows it opens above th
 3. When you open an SSH window, Beekeeper offers to set up that host. Click **Set Up**: it installs its host part there, then asks before adding its hooks.
 4. On a Mac, allow Beekeeper in each Focus you use, Do Not Disturb included, or its notifications go to Notification Center without a banner. In **System Settings → Focus**, choose the Focus, then **Allowed Apps → Add**. If Beekeeper is not listed, quit System Settings and look again.
 
-After an update from 0.6 or older, do step 2 once more, on this computer and in a window of each SSH host. Claude has a new hook, for a turn that ends in an API error or a usage limit.
+After an update from 0.13 or older, do step 2 once more, on this computer and in a window of each SSH host. Claude has new ones, for a turn that is interrupted or ends in an API error or a usage limit.
 
 The widget runs on Windows (x64) and on Macs with Apple silicon and macOS 14.5 or later. Agents can run on Windows, on macOS, or on Linux over Remote-SSH.
 
