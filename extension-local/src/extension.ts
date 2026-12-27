@@ -246,12 +246,23 @@ function isOlder(running: string): boolean {
   return running !== version && running.localeCompare(version, 'en', { numeric: true }) < 0;
 }
 
+/** Shows a request in this window. */
+async function notify({ host, id, sessionId, title, subtitle, body }: Extract<FromWidget, { type: 'notify' }>): Promise<void> {
+  // VS Code would make a link of [text](command:...), which an agent can write too, and run the command on a click.
+  const text = `${title} (${subtitle}): ${body}`.replaceAll('](', '] (');
+  if (await vscode.window.showInformationMessage(text, 'Open')) write({ type: 'clicked', host, id, sessionId, title });
+}
+
 function receive(message: FromWidget | ToHost): void {
   if (message.type === 'window') {
     handle = message.handle;
     return;
   }
   if (message.type === 'not raised') return raiseSlowly();
+  if (message.type === 'notify') {
+    notify(message);
+    return;
+  }
   if (message.type === 'quit') stopped = true;
   if ('host' in message && message.host !== hostName) return; // not the business of this window's host
   // Fails when the host extension is not installed in this window, which is fine.
@@ -265,6 +276,6 @@ function write(message: ToWidget): boolean {
 }
 
 function sendConfig(): void {
-  const { foldAfterSeconds, sound } = vscode.workspace.getConfiguration('beekeeper');
-  write({ type: 'config', foldAfterSeconds, sound });
+  const { foldAfterSeconds, sound, showIcon, notifications } = vscode.workspace.getConfiguration('beekeeper');
+  write({ type: 'config', foldAfterSeconds, sound, showIcon, notifications });
 }

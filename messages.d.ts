@@ -48,11 +48,12 @@ export type HostMessage =
 export type ToWidget =
   | HostMessage
   | { type: 'hello'; token: string | undefined }
-  | { type: 'config'; foldAfterSeconds: number; sound: boolean }
+  | { type: 'config'; foldAfterSeconds: number; sound: boolean; showIcon: boolean; notifications: 'system' | 'vscode' }
   | { type: 'focused'; process: number }
   | { type: 'raise'; process: number; handle?: number; name?: string }
   | { type: 'local'; host: string }
   | { type: 'show' } // open the list of sessions
+  | { type: 'clicked'; host: string; id?: string; sessionId: string; title: string } // Open, on the notification of a `notify`
   | { type: 'hold'; hold: boolean };
 
 /** What the user did on a card or in the list. */
@@ -67,6 +68,7 @@ export type FromWidget =
   | Reply
   | { type: 'quit' }
   | { type: 'window'; handle: number }
+  | { type: 'notify'; host: string; id?: string; sessionId: string; title: string; subtitle: string; body: string } // to one window only. No id: a session without a card
   | { type: 'not raised' };
 
 /** What reaches the host half. The local extension adds the last two itself. */

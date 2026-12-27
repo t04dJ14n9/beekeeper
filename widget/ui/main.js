@@ -8,7 +8,7 @@ const { listen } = window.__TAURI__.event;
 
 const MAC = navigator.userAgent.includes('Macintosh'); // there everything folds into the menu bar icon
 const AGENTS = { codex: 'Codex · ', cursor: 'Cursor · ' }; // Claude goes without saying
-const config = { foldAfterSeconds: 10, sound: false };
+const config = { foldAfterSeconds: 10, sound: false, showIcon: false, notifications: 'vscode' };
 Object.assign(config, JSON.parse(localStorage.config ?? '{}')); // as last set, for when no VS Code is open to tell
 let size = JSON.parse(localStorage.size ?? 'null') ?? { width: WIDTH };
 let drag; // while the user resizes the panel
@@ -26,6 +26,7 @@ let localHost; // this PC, once its own reporter has connected
 let expanded = false; // opened by the user, so it stays when nothing is left to answer or read
 const waits = new Map(); // session that waits for the user -> the timer of its notification, if it had no card
 const viewing = new Map(); // VS Code window's connection -> the session on screen there
+const windows = new Set(); // connections of the VS Code windows that can show a notification, the last one used at the end
 let folded = false;
 let timer;
 let movedAt = 0;
@@ -53,6 +54,7 @@ function receive(message) {
     const wasSilent = !config.sound;
     for (const name of Object.keys(config)) config[name] = message[name] ?? config[name];
     localStorage.config = JSON.stringify(config);
+    if (message.notifications) windows.add(message.connection); // older extensions can't show any
     if (configured && wasSilent) ring(true); // lets the user hear what they just turned on
     configured = true;
     startCountdown();
@@ -60,8 +62,15 @@ function receive(message) {
     return;
   }
   if (message.type === 'viewing' || message.type === 'disconnected') {
-    if (message.type === 'disconnected') reports.delete(message.connection);
+    if (message.type === 'disconnected') {
+      reports.delete(message.connection);
+      windows.delete(message.connection);
+    }
     look(message);
+    return;
+  }
+  if (message.type === 'focused') {
+    if (windows.delete(message.connection)) windows.add(message.connection);
     return;
   }
   if (message.type === 'sessions') {
@@ -80,6 +89,11 @@ function receive(message) {
   }
   if (message.type === 'show') {
     showEverything();
+    return;
+  }
+  if (message.type === 'clicked') { // VS Code can't take its notifications back, so the card may be settled
+    if (cards.has(keyOf(message))) openSession(keyOf(message));
+    else goTo({ ...message, name: message.title });
     return;
   }
   if (message.type === 'not here') {
@@ -119,8 +133,15 @@ function receive(message) {
 /** Tells the user of a card in a notification. The list opens only when the user asks for it. */
 async function announce(key) {
   const { message } = cards.get(key);
-  await invoke('notify', { key, title: message.title, subtitle: from(message), body: summary(message) });
+  await notify(key, message, { title: message.title, subtitle: from(message), body: summary(message) });
   if (!cards.has(key) || onScreen(message)) invoke('unnotify', { key }); // settled or seen meanwhile
+}
+
+/** Shows a notification of the system, or in the VS Code window last used. */
+async function notify(key, { host, id, sessionId }, texts) {
+  const connection = [...windows].at(-1); // none while VS Code is closed, so then the system tells
+  if (config.notifications !== 'vscode' || connection === undefined) return invoke('notify', { key, ...texts });
+  invoke('send_to', { connection, message: { type: 'notify', host, id, sessionId, ...texts } });
 }
 
 const hasRequest = (session) => [...cards.values()].some(({ message }) => message.type !== 'finished' && sessionOf(message) === session);
@@ -142,7 +163,7 @@ function tellWaiting() {
     waits.set(key, hasRequest(key) ? undefined : setTimeout(() => {
       if (hasRequest(key) || onScreen(session)) return;
       ring(true);
-      invoke('notify', { key, title: session.name, subtitle: from(session), body: 'Waiting for you' });
+      notify(key, session, { title: session.name, subtitle: from(session), body: 'Waiting for you' });
     }, 2000));
   }
 }
@@ -198,18 +219,20 @@ function card(key, message, content) {
 
 const from = ({ agent, project, host }) => `${AGENTS[agent] ?? ''}${project} · ${host}`;
 
-function openButton(key, keep) {
+function openButton(key) {
   const button = el('button', { textContent: 'Open' });
-  button.onclick = () => openSession(key, keep);
+  button.onclick = () => openSession(key);
   return button;
 }
 
-function openSession(key, keep) {
+/** Goes to the session of a card. A request stays until it is settled. */
+function openSession(key) {
   const { message } = cards.get(key);
   openInApp({ ...message, name: message.title });
-  reply(key, { type: 'reveal' }, keep);
+  reply(key, { type: 'reveal' }, message.type !== 'finished');
 }
 
+/** Goes to a session that has no card. */
 function goTo(session) {
   openInApp(session);
   invoke('send', { message: { type: 'reveal', host: session.host, sessionId: session.sessionId } });
@@ -249,7 +272,7 @@ function finished(key, message) {
   return [
     ...prompt,
     text,
-    el('div', { className: 'actions' }, openButton(key, false)),
+    el('div', { className: 'actions' }, openButton(key)),
   ];
 }
 
@@ -262,7 +285,7 @@ function permission(key, message) {
     el('p', { className: 'text', textContent: message.tool === 'ExitPlanMode' ? 'Approve this plan?' : `Allow ${message.tool}?` }),
     // A command must show exactly as it will run. Only a plan is meant to be read as Markdown.
     message.tool === 'ExitPlanMode' ? el('div', { className: 'text markdown plan' }, ...markdown(message.detail)) : el('p', { className: 'text code', textContent: message.detail }),
-    el('div', { className: 'actions' }, ...(message.openOnly ? [] : [allow, deny]), openButton(key, true)),
+    el('div', { className: 'actions' }, ...(message.openOnly ? [] : [allow, deny]), openButton(key)),
   ];
 }
 
@@ -278,7 +301,7 @@ function question(key, message) {
     return { node, question: q.question, chosen: () => inputs.filter((i) => i.checked).map((i) => i.value) };
   });
   const form = el('form', {}, ...fields.map((f) => f.node),
-    el('div', { className: 'actions' }, ...(message.openOnly ? [] : [submit]), openButton(key, true)));
+    el('div', { className: 'actions' }, ...(message.openOnly ? [] : [submit]), openButton(key)));
   form.querySelectorAll('.actions button:not(.primary)').forEach((button) => (button.type = 'button'));
   form.onchange = () => (submit.disabled = fields.some((f) => f.chosen().length === 0));
   form.onsubmit = (event) => {
@@ -392,9 +415,10 @@ function update() {
 
   const tooltip = `Beekeeper: ${total} ${total === 1 ? 'session' : 'sessions'}, ${waiting} waiting, ${count - waiting} finished`;
   const title = carded.size ? `${carded.size}/${total}` : total ? String(total) : '';
-  if (tray !== title + tooltip) { // sessions change often, and the menu bar shifts with the icon
-    tray = title + tooltip;
-    invoke('set_tray', { ...(MAC ? menuBarIcon(waiting > 0) : trayIcon(carded.size, waiting > 0)), title, tooltip });
+  const next = config.showIcon + title + tooltip;
+  if (tray !== next) { // sessions change often, and the menu bar shifts with the icon
+    tray = next;
+    invoke('set_tray', { ...(MAC ? menuBarIcon(waiting > 0) : trayIcon(carded.size, waiting > 0)), title, tooltip, visible: config.showIcon });
   }
   return placed;
 }
@@ -483,9 +507,7 @@ panel.addEventListener('click', (event) => {
 await listen('message', ({ payload }) => receive(payload));
 await listen('icon-moved', update);
 await listen('notification', ({ payload: key }) => {
-  const clicked = cards.get(key);
-  if (clicked?.message.type === 'finished') openSession(key, false);
-  else if (clicked) open().then(() => clicked.element.scrollIntoView({ block: 'nearest' }));
+  if (cards.has(key)) openSession(key);
   else if (waits.has(key)) goTo(liveSessions().get(key));
 });
 await listen('open', () => (MAC && !hidden ? fold() : showEverything())); // a second click closes it, as with a menu

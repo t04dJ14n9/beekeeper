@@ -35,7 +35,7 @@ graph LR
 
 ```jsonc
 // to the widget
-{"type":"config","foldAfterSeconds":10,"sound":false}
+{"type":"config","foldAfterSeconds":10,"sound":false,"showIcon":false,"notifications":"vscode"}
 {"type":"finished","id":"…","host":"…","sessionId":"…","project":"…","title":"…","prompt":"…","text":"…"}  // prompt: the start of what the user last sent, if known
 {"type":"question","id":"…","host":"…","sessionId":"…","project":"…","questions":[/* Claude's questions array */]}
 {"type":"permission","id":"…","host":"…","sessionId":"…","project":"…","tool":"Bash","detail":"touch a.txt"}
@@ -50,10 +50,13 @@ graph LR
 {"type":"reveal","host":"…","sessionId":"…","id":"…"}  // no id when opened from the session list
 {"type":"dismiss","host":"…","id":"…"}
 {"type":"quit"}                                   // the user chose Quit: don't start the widget again
+{"type":"notify","host":"…","id":"…","sessionId":"…","title":"…","subtitle":"…","body":"…"}  // to one window: show a request there
 
 {"type":"alive"}                                  // every 4 s without other news: proves that the widget can be reached
 {"type":"not here","host":"…","sessionId":"…"}    // in reply to reveal: this window does not show that session
 {"type":"show"}                                   // open the list of sessions
+{"type":"focused","process":1}                    // this window has the focus now
+{"type":"clicked","host":"…","id":"…","sessionId":"…","title":"…"}  // Open, on the notification of a notify
 
 // from standalone.js only
 {"type":"local","host":"…"}                       // the name of this PC
@@ -84,11 +87,14 @@ The widget keeps the queue: questions and permissions first, then finished sessi
 
 ### Notifications
 
-A request comes as a notification of the system, and highlighted in the list. A click on the notification opens the list there. When the request is settled, its notification goes as well. A session that has finished, failed or was interrupted sends one too, which leads to the session and goes once the user has seen it. So does a session that has waited for 2 seconds without a request, as when it asks something that no hook tells of.
+A request comes as a notification, and highlighted in the list. A click on the notification goes to the session, as Open on the card does. When the request is settled, its notification goes as well. A session that has finished, failed or was interrupted sends one too, which goes once the user has seen it. So does a session that has waited for 2 seconds without a request, as when it asks something that no hook tells of.
 
 - It has no Allow button, since the system cuts long texts short and nothing may be approved unseen.
 - The list never opens by itself. If the user has turned notifications off, or not allowed them yet, or a Focus on the Mac silences them, only the icon tells of news.
 - A notification comes while the list is open too, since the list may close before the user looks.
+- **In VS Code:** unless `beekeeper.notifications` is set to `system`, the widget sends all of these to the window that had the focus last, and that window shows them. With no window connected, the system does.
+  - VS Code gives an extension no way to take such a notification back. So Open goes to the session even if the card is settled by then. A repeated one replaces the one before.
+  - VS Code makes a link of `[text](command:…)` in it, and runs the command on a click. An agent can write that too, so the extension breaks such links up.
 - **Mac:** see [below](#mac).
 - **Windows:** the widget has no installer package, so it enters a name for its notifications under `HKCU\Software\Classes\AppUserModelId`, with the COM class that Windows calls on a click, as Microsoft's [toolkit](https://github.com/CommunityToolkit/WindowsCommunityToolkit) does. That works from the notification centre too, where the event of the notification itself may not.
 
@@ -120,6 +126,7 @@ For a plain terminal, the widget compares the title of the foreground window wit
 
 - The cards open above the icon and fold into it. Up to 0.7.1 they could also fold to a tab at the edge of the screen.
 - While a taskbar that hides automatically is out of sight, Windows gives the icon's place just below the screen. The cards open where they would if it were showing, so it never covers them.
+- Unless `beekeeper.showIcon` is on there is no icon, on a Mac neither. The list then opens at the edge of the primary monitor. The standalone widget always has its icon, since only the icon's menu can quit it.
 - For an icon that is switched off or behind the ^ button it gives a wider place in the tray, not an error.
 - Windows puts a new icon behind the ^ button. The widget sets `IsPromoted` on its own entry in `HKCU\Control Panel\NotifyIconSettings`, unless the user has chosen already.
 - Read `ExecutablePath` of each entry there. Don't search with `reg query /s /f`: it also searches the pictures, and one of 13 MB kept it busy for over 90 minutes.

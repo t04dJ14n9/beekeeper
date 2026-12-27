@@ -126,7 +126,6 @@ fn serve(app: &AppHandle, number: u64, stream: TcpStream, token: &str) -> std::i
                 if let Some(handle) = native::foreground_of(message["process"].as_u64()) {
                     answer(app, number, json!({ "type": "window", "handle": handle }))?;
                 }
-                continue;
             }
             if message["type"] == "raise" {
                 let name = message["name"].as_str().unwrap_or_default();
@@ -603,6 +602,12 @@ fn send(message: Value, clients: State<Clients>) -> bool {
     !clients.is_empty()
 }
 
+/// Sends to one connection.
+#[tauri::command]
+fn send_to(app: AppHandle, connection: u64, message: Value) {
+    let _ = answer(&app, connection, message);
+}
+
 /// Shows the cards, and returns how far from the left, and whether they hang below the icon. `side` is the one that the
 /// user is dragging.
 #[tauri::command]
@@ -790,14 +795,16 @@ fn pointer(window: WebviewWindow) -> tauri::Result<Value> {
 #[tauri::command]
 fn pointer() {}
 
-/// The page draws the icon, because it already has fonts and a canvas.
+/// The page draws the icon, because it already has fonts and a canvas. Without an extension the icon always shows,
+/// since only its menu can quit the widget then.
 #[tauri::command]
-fn set_tray(app: AppHandle, rgba: Vec<u8>, size: u32, title: String, tooltip: String) -> tauri::Result<()> {
+fn set_tray(app: AppHandle, rgba: Vec<u8>, size: u32, title: String, tooltip: String, visible: bool) -> tauri::Result<()> {
     let tray = app.tray_by_id("tray").expect("created in setup");
     // A Mac recolours a template icon to suit the menu bar. Only a Mac shows the title, in the menu bar's own font.
     tray.set_icon_templated(Some(Image::new_owned(rgba, size, size)))?;
     tray.set_title(Some(title))?;
-    tray.set_tooltip(Some(tooltip))
+    tray.set_tooltip(Some(tooltip))?;
+    tray.set_visible(visible || standalone::is_on())
 }
 
 /// Exits once no VS Code window is connected and no local session runs, for a while.
@@ -831,7 +838,7 @@ fn main() {
     let mut app = builder
         .manage(Clients::default())
         .manage(View::default())
-        .invoke_handler(tauri::generate_handler![ready, foreground_title, open_codex_thread, raise_terminal, send, show, hide, pointer, set_tray, notifications::notify, notifications::unnotify])
+        .invoke_handler(tauri::generate_handler![ready, foreground_title, open_codex_thread, raise_terminal, send, send_to, show, hide, pointer, set_tray, notifications::notify, notifications::unnotify])
         .setup(|app| {
             #[cfg(target_os = "macos")]
             {

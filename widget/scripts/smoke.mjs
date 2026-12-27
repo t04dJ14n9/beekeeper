@@ -5,6 +5,7 @@ import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { connect } from 'node:net';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
 const windows = process.platform === 'win32';
@@ -27,22 +28,40 @@ try {
   await until('start', () => existsSync(endpoint) || left !== undefined, 60);
   if (left !== undefined) throw new Error(`the widget left at once: ${left}`);
   const { port, token, version } = JSON.parse(readFileSync(endpoint, 'utf8'));
-  let open = true;
-  const socket = connect(port, '127.0.0.1').on('error', () => {}).on('close', () => (open = false));
-  socket.resume();
+  // A VS Code window, with the messages that it got.
+  const openWindow = () => {
+    const window = { open: true, got: [], write: (message) => socket.write(JSON.stringify(message) + '\n') };
+    const socket = connect(port, '127.0.0.1').on('error', () => {}).on('close', () => (window.open = false));
+    createInterface({ input: socket }).on('error', () => {}).on('line', (line) => window.got.push(JSON.parse(line)));
+    window.close = () => socket.end();
+    window.has = (type, id) => window.got.some((message) => message.type === type && message.id === id);
+    window.write({ type: 'hello', token });
+    window.write({ type: 'config', foldAfterSeconds: 10, sound: false, showIcon: false, notifications: 'vscode' });
+    return window;
+  };
+  const window = openWindow();
+  const other = openWindow();
+  await sleep(500);
+  window.write({ type: 'focused', process: 1 });
   const from = { host: 'smoke', sessionId: 's', project: 'demo', title: 'Smoke test' };
   for (const message of [
-    { type: 'hello', token },
-    { type: 'config', foldAfterSeconds: 10, sound: false },
     { type: 'sessions', host: 'smoke', sessions: [{ sessionId: 's', name: 'Smoke test', project: 'demo', status: 'busy', pid: 1 }] },
     { type: 'finished', ...from, id: '1', text: '# Done\n\n- **12** `tests`\n\n| a | b |\n|---|---|\n| 1 | 2 |' },
     { type: 'permission', ...from, id: '2', tool: 'Bash', detail: 'echo hello' },
     { type: 'question', ...from, id: '3', questions: [{ question: 'Use `main`?', multiSelect: false, options: [{ label: 'Yes' }, { label: 'No' }] }] },
     { type: 'show' },
-  ]) socket.write(JSON.stringify(message) + '\n');
-  await sleep(5000);
-  if (!open || left !== undefined) throw new Error('the widget did not keep running');
-  socket.end();
+  ]) window.write(message);
+  await until('notify of every card', () => ['1', '2', '3'].every((id) => window.has('notify', id)), 5);
+  window.write({ type: 'clicked', ...from, id: '2' });
+  await until('open the session of a request', () => window.has('reveal', '2'), 5);
+  window.write({ type: 'withdraw', host: 'smoke', id: '3' });
+  window.write({ type: 'clicked', ...from, id: '3' });
+  await until('open the session of a settled request', () => window.has('reveal'), 5);
+  if (other.got.some(({ type }) => type === 'notify')) throw new Error('the widget notified in the wrong window');
+  await sleep(3000);
+  if (!window.open || left !== undefined) throw new Error('the widget did not keep running');
+  window.close();
+  other.close();
   await until('leave', () => left !== undefined, 30);
   if (left !== 0 || existsSync(endpoint)) throw new Error(`the widget did not leave cleanly: ${left}`);
   console.log(`widget ${version} works`);

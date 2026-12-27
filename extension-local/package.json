@@ -29,6 +29,15 @@
         "beekeeper.sound": {
           "type": "boolean", "default": false, "scope": "application",
           "description": "Play a short, soft sound when a card arrives: rising when an agent waits for you, falling when one has finished."
+        },
+        "beekeeper.showIcon": {
+          "type": "boolean", "default": false, "scope": "application",
+          "description": "Show Beekeeper's icon in the menu bar on a Mac, or in the tray on Windows. You can always open the list with \"Beekeeper: Show Sessions\"."
+        },
+        "beekeeper.notifications": {
+          "type": "string", "enum": ["vscode", "system"], "default": "vscode", "scope": "application",
+          "enumDescriptions": ["In the VS Code window you used last. While VS Code is closed, as a notification of macOS or Windows.", "As a notification of macOS or Windows, which you see in other programs too."],
+          "description": "Where Beekeeper tells you that an agent has finished or needs you."
         }
       }
     }
