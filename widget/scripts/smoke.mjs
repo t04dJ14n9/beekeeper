@@ -46,7 +46,7 @@ try {
   const from = { host: 'smoke', sessionId: 's', project: 'demo', title: 'Smoke test' };
   const aged = (sessionId, status, hours) => ({ sessionId, name: sessionId, project: 'demo', status, pid: 1, updatedAt: hours && Date.now() - hours * 3600_000 });
   for (const message of [
-    { type: 'sessions', host: 'smoke', sessions: [aged('s', 'busy', 1), aged('4h', 'idle', 4), aged('6h', 'idle', 6), aged('25h', 'idle', 25), aged('long', 'busy', 25), aged('untold', 'idle')] },
+    { type: 'sessions', host: 'smoke', sessions: [aged('s', 'busy', 1), aged('4h', 'idle', 4), aged('6h', 'idle', 6), aged('25h', 'idle', 25), aged('long', 'busy', 23), aged('stuck', 'busy', 25), aged('untold', 'idle')] },
     { type: 'finished', ...from, id: '1', text: '# Done\n\n- **12** `tests`\n\n| a | b |\n|---|---|\n| 1 | 2 |' },
     { type: 'permission', ...from, id: '2', tool: 'Bash', detail: 'echo hello' },
     { type: 'question', ...from, id: '3', questions: [{ question: 'Use `main`?', multiSelect: false, options: [{ label: 'Yes' }, { label: 'No' }] }] },
@@ -63,7 +63,15 @@ try {
   window.write({ type: 'clicked', ...from, id: '3' });
   await until('open the session of a settled request', () => window.has('reveal'), 5);
   if (other.got.some(({ type }) => type === 'notify')) throw new Error('the widget notified in the wrong window');
-  await sleep(3000);
+  // No window has it: one is asked to open it from tmux, and then the user is told.
+  for (const w of [window, other]) w.write({ type: 'sessions', host: 'smoke', sessions: [aged('s', 'busy', 1)] });
+  window.write({ type: 'clicked', ...from, id: '3' });
+  await sleep(500);
+  for (const w of [window, other]) w.write({ type: 'not here', host: 'smoke', sessionId: 's' });
+  await until('ask to open it from tmux', () => window.got.at(-1).attach, 5);
+  for (const w of [window, other]) w.write({ type: 'not here', host: 'smoke', sessionId: 's' });
+  await until('say that it is nowhere', () => window.got.at(-1).type === 'nowhere' || other.got.at(-1).type === 'nowhere', 5);
+  await sleep(2000);
   if (!window.open || left !== undefined) throw new Error('the widget did not keep running');
   window.close();
   other.close();

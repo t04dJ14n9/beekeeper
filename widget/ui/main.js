@@ -44,7 +44,7 @@ let clickedAt = 0; // anywhere on the screen, as far as is known
 
 const HOUR = 60 * 60 * 1000;
 const ACTIVE = 5 * HOUR; // after its last activity. Then a session is idle
-const LISTED = 24 * HOUR; // then it is left out, unless it is at work
+const LISTED = 24 * HOUR; // then it is left out. One that still says it is busy got stuck
 
 const keyOf = ({ host, id }) => JSON.stringify([host, id]);
 const sessionOf = ({ host, sessionId }) => JSON.stringify([host, sessionId]);
@@ -281,9 +281,21 @@ function notHere(message, where) {
   const places = [...reports].filter(([, { host }]) => host === message.host).map(([connection]) => connection);
   if (message.host === localHost) places.push('terminal');
   if (!places.every((place) => wanted.without.has(place))) return;
-  notice.textContent = `“${wanted.name}” is not open in any window here. Its window may have been closed, or it is open on another computer.`;
-  notice.hidden = false;
+  if (!wanted.attach) { // no window has it, but one may open it from tmux
+    wanted.attach = true;
+    wanted.without = new Set(['terminal']);
+    invoke('send', { message: { type: 'reveal', host: message.host, sessionId: message.sessionId, attach: true } });
+    return;
+  }
+  const text = `“${wanted.name}” is not open in any window here. Its window may have been closed, or it is open on another computer.`;
   wanted = undefined;
+  const connection = [...windows].at(-1);
+  if (config.notifications === 'vscode' && connection !== undefined) {
+    invoke('send_to', { connection, message: { type: 'nowhere', text } });
+    return;
+  }
+  notice.textContent = text;
+  notice.hidden = false;
   open().then(() => notice.scrollIntoView());
 }
 
@@ -395,7 +407,7 @@ function showEverything() {
 
 /** Every live session of the last day, by its key. Several windows report the same ones. */
 const liveSessions = () => new Map([...reports.values()].flatMap(({ host, sessions }) => sessions
-  .filter((s) => s.status === 'busy' || Date.now() - s.updatedAt < LISTED)
+  .filter((s) => Date.now() - s.updatedAt < LISTED)
   .map((s) => [sessionOf({ host, ...s }), { host, ...s }])));
 
 const stateOf = ({ status, updatedAt }) => (['waiting', 'busy'].includes(status) ? status : Date.now() - updatedAt < ACTIVE ? 'active' : 'idle');

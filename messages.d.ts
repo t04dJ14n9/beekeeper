@@ -70,7 +70,7 @@ export interface ListedSession {
 export type Reply =
   | { type: 'answer'; host: string; id: string; answers: Record<string, string> }
   | { type: 'decision'; host: string; id: string; allow: boolean }
-  | { type: 'reveal'; host: string; sessionId: string; id?: string }
+  | { type: 'reveal'; host: string; sessionId: string; id?: string; attach?: boolean } // attach: no window shows it, so open it here from tmux
   | { type: 'dismiss'; host: string; id: string }
   | { type: 'seen'; host: string; id: string }; // a held card, by a user who is at the session itself
 
@@ -80,6 +80,7 @@ export type FromWidget =
   | { type: 'window'; handle: number }
   | { type: 'notify'; host: string; id?: string; sessionId: string; title: string; subtitle: string; body: string; stays: boolean } // to one window only. No id: a session without a card
   | { type: 'unnotify'; host: string; sessionId: string }
+  | { type: 'nowhere'; text: string } // to one window: the session that the user picked cannot be opened
   | { type: 'list'; sessions: ListedSession[] } // every session, whenever something changes
   | { type: 'not raised' };
 

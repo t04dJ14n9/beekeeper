@@ -104,9 +104,11 @@ A request comes as a notification, and highlighted in the list. A click on the n
 
 ### Status bar
 
-Every VS Code window has a button in the status bar for each of the first five sessions, which goes to it. A last one tells how many more there are, and opens VS Code's own picker with every session once, under the headings Needs you, Finished, Working, Active and Idle. The widget sends each window the whole list whenever it changes, since a window by itself knows only the sessions of its own host. Both ways do the same as Open on a notification.
+Every VS Code window has one item in the status bar with the numbers of the menu bar icon. A click opens VS Code's own picker with every session once, under the headings Needs you, Finished, Working, Active and Idle. The widget sends each window the whole list whenever it changes, since a window by itself knows only the sessions of its own host. Picking one does the same as Open on a notification.
 
-A session is active until 5 hours after its status last changed, and then idle, without a button. After 24 hours it is left out everywhere. One at work always counts as working, however long it takes. A host half before 0.15 does not send the time, so the widget counts from when it learned of the status.
+If no window shows the picked session, the widget asks once more with `attach`, and one window opens a new terminal attached to its tmux session. So a session whose terminal is on another computer still opens. If that is not possible either, the window says so.
+
+A session is active until 5 hours after its status last changed, and then idle. After 24 hours it is left out everywhere, also if it says that it is busy: one on a host had said so for 24 days. A host half before 0.15 does not send the time, so the widget counts from when it learned of the status.
 
 - Remote sessions come from the host half in a VS Code window. A host without an open window is not in the list.
 - Codex and Cursor keep no list of running sessions, so theirs appear with the first hook that runs.

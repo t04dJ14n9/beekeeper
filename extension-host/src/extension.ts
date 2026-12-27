@@ -79,8 +79,8 @@ function receive(message: ToHost): Promise<unknown> | undefined {
   if (message.type === 'connected') viewing = undefined;
   reporter.receive(message);
   if (message.type === 'reveal' && message.host === core.HOST) {
-    const { host, sessionId } = message;
-    return reveal(sessionId).then((found) => found || reporter.send({ type: 'not here', host, sessionId }));
+    const { host, sessionId, attach } = message;
+    return reveal(sessionId, attach).then((found) => found || reporter.send({ type: 'not here', host, sessionId }));
   }
 }
 
@@ -137,7 +137,7 @@ async function inputAt(shell: number): Promise<number> {
 }
 
 /** False if this window does not show the session. */
-async function reveal(sessionId: string): Promise<boolean> {
+async function reveal(sessionId: string, attach = false): Promise<boolean> {
   const session = core.readSessions().find((s) => s.sessionId === sessionId);
   if (!session) return false;
   const chain = await parentsOf(session.pid);
@@ -192,10 +192,10 @@ async function reveal(sessionId: string): Promise<boolean> {
     await tmux('select-pane', '-t', pane);
     return true;
   }
-  // No client anywhere: one window attaches a new terminal, if possible one that has the project open.
+  // No client, or only ones elsewhere: one window attaches a new terminal, if possible one that has the project open.
   const here = vscode.workspace.workspaceFolders?.some(({ uri }) => !path.relative(uri.fsPath, session.cwd).startsWith('..'));
   if (!here) await new Promise((resolve) => setTimeout(resolve, 500));
-  if (clients.length) return false;
+  if (clients.length && !attach) return false; // another window may have it
   if (!claim(sessionId)) return true; // another window does it
   await focusWindow();
   const terminal = vscode.window.createTerminal({ name, shellPath: 'tmux', shellArgs: ['attach', '-t', `=${name}:${window}`] });

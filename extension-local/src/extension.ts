@@ -1,5 +1,6 @@
 // Runs on the user's own computer, in every VS Code window, local or remote. All windows share one widget.
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
@@ -23,7 +24,7 @@ const NEW_LINE = '\u3000'.repeat(40); // VS Code drops line breaks, but these wi
 const notifications = new Map<string, () => void>(); // session -> closes its notification in this window
 
 let version: string;
-let statusBar: vscode.StatusBarItem[]; // a button for each session, and one for the rest
+let statusBar: vscode.StatusBarItem;
 let sessions: ListedSession[] = []; // of all windows and computers, from the widget
 let picker: vscode.QuickPick<SessionItem> | undefined; // while it is open
 let hostName: string | undefined; // of the computer this window's agents run on
@@ -46,16 +47,14 @@ export function activate(context: vscode.ExtensionContext): void {
   version = context.extension.packageJSON.version;
   hostPackage = context.asAbsolutePath('bin/beekeeper-host.vsix');
   widgetPath = context.asAbsolutePath(MAC ? 'bin/Beekeeper.app/Contents/MacOS/agent-notifier-widget' : 'bin/agent-notifier-widget.exe');
-  statusBar = Array.from({ length: BUTTONS + 1 }, (_, i) => {
-    const item = vscode.window.createStatusBarItem(`beekeeper.session${i}`, vscode.StatusBarAlignment.Left, -i);
-    item.name = i < BUTTONS ? `Beekeeper: Session ${i + 1}` : 'Beekeeper: All Sessions'; // in the menu that hides them
-    return item;
-  });
+  statusBar = vscode.window.createStatusBarItem('beekeeper.sessions', vscode.StatusBarAlignment.Left);
+  statusBar.name = 'Beekeeper: Agent Sessions'; // in the menu that hides it
+  statusBar.command = 'beekeeper.sessions';
+  statusBar.show();
   showSessions([]);
   context.subscriptions.push(
-    ...statusBar,
+    statusBar,
     vscode.commands.registerCommand('beekeeper.sessions', pickSession),
-    vscode.commands.registerCommand('beekeeper.goTo', goTo), // from the buttons only
     // Called by the host extension. False means the widget did not get the message.
     vscode.commands.registerCommand('beekeeper.send', async (message: ToWidget) => {
       if ('host' in message) hostName = message.host;
@@ -127,10 +126,28 @@ async function addHooks(): Promise<void> {
 
 /** VS Code puts it on the remote side of this window, where its `extensionKind` belongs. */
 async function installHost(): Promise<void> {
-  const install = vscode.commands.executeCommand('workbench.extensions.installExtension', vscode.Uri.file(hostPackage));
-  // It can hang: the server reads the package through a client, and may pick a window that crashed.
+  const copy = await copyToHost();
+  const install = vscode.commands.executeCommand('workbench.extensions.installExtension', copy ?? vscode.Uri.file(hostPackage));
+  // Without a copy there it can fail or hang: the server reads the package through a client, and may pick one on another computer.
   const tooLong = sleep(60_000).then(() => { throw new Error('VS Code did not install it within a minute. Restart the server with "Remote-SSH: Kill VS Code Server on Host...", then try again.'); });
-  await Promise.race([install, tooLong]);
+  try {
+    await Promise.race([install, tooLong]);
+  } finally {
+    if (copy) vscode.workspace.fs.delete(copy).then(undefined, () => {});
+  }
+}
+
+/** Undefined where that is not possible, as in an empty window. */
+async function copyToHost(): Promise<vscode.Uri | undefined> {
+  const folder = vscode.workspace.workspaceFolders?.find(({ uri }) => uri.scheme === 'vscode-remote')?.uri;
+  if (!folder) return undefined;
+  const copy = folder.with({ path: `/tmp/beekeeper-host-${randomUUID()}.vsix` }); // nobody else there can guess the name
+  try {
+    await vscode.workspace.fs.writeFile(copy, await readFile(hostPackage));
+    return copy;
+  } catch {
+    return undefined;
+  }
 }
 
 /** The version of the host half in this window, after giving it some seconds to start. */
@@ -267,35 +284,16 @@ function isOlder(running: string): boolean {
 
 const HEADINGS = { waiting: 'Needs you', finished: 'Finished', busy: 'Working', active: 'Active', idle: 'Idle' };
 const ICONS = { waiting: 'bell-dot', finished: 'pass', busy: 'sync', active: 'circle-filled', idle: 'circle-outline' };
-const BUTTONS = 5; // sessions with a button of their own
-const LONGEST = 20; // characters of a title on a button
 
 function showSessions(list: ListedSession[]): void {
   sessions = list;
-  const shown = list.filter(({ status }) => status !== 'idle').slice(0, BUTTONS);
-  statusBar.forEach((item, i) => {
-    const session = shown[i];
-    if (i === BUTTONS) {
-      const rest = list.length - shown.length;
-      item.text = rest ? `$(hubot) +${rest}` : '$(hubot)';
-      item.tooltip = 'All agent sessions';
-      item.command = 'beekeeper.sessions';
-    } else if (!session) {
-      return item.hide();
-    } else {
-      const letters = [...session.title];
-      const title = letters.length > LONGEST ? `${letters.slice(0, LONGEST - 1).join('').trim()}…` : session.title;
-      item.text = `$(${ICONS[session.status]}) ${withoutIcons(title)}`;
-      item.tooltip = `${session.title}\n${session.from}\n${HEADINGS[session.status]}`;
-      item.backgroundColor = session.status === 'waiting' ? new vscode.ThemeColor('statusBarItem.warningBackground') : undefined;
-      item.command = { command: 'beekeeper.goTo', title: 'Go to Session', arguments: [session] };
-    }
-    item.show();
-  });
+  const count = (status: ListedSession['status']) => list.filter((session) => session.status === status).length;
+  const news = count('waiting') + count('finished');
+  statusBar.text = `$(${count('waiting') ? 'bell-dot' : 'hubot'}) ${news ? `${news}/` : ''}${list.length}`;
+  statusBar.tooltip = `Agent sessions: ${list.length}. ${count('waiting')} need you, ${count('finished')} finished, ${count('busy')} working.`;
+  statusBar.accessibilityInformation = { label: statusBar.tooltip };
   if (picker) fill(picker);
 }
-
-const goTo = ({ host, sessionId, title }: ListedSession) => write({ type: 'clicked', host, sessionId, title });
 
 /** Opens the list of sessions. It stays up to date while it is open. */
 async function pickSession(): Promise<void> {
@@ -313,7 +311,7 @@ async function pickSession(): Promise<void> {
   mine.onDidAccept(() => {
     const session = mine.selectedItems[0]?.session;
     mine.hide();
-    if (session) goTo(session);
+    if (session) write({ type: 'clicked', host: session.host, sessionId: session.sessionId, title: session.title });
   });
   mine.onDidHide(() => {
     if (picker === mine) picker = undefined;
@@ -377,6 +375,10 @@ function receive(message: FromWidget | ToHost): void {
   if (message.type === 'not raised') return raiseSlowly();
   if (message.type === 'notify') return notify(message);
   if (message.type === 'list') return showSessions(message.sessions);
+  if (message.type === 'nowhere') {
+    vscode.window.showInformationMessage(withoutIcons(message.text));
+    return;
+  }
   if (message.type === 'unnotify') return notifications.get(JSON.stringify([message.host, message.sessionId]))?.();
   if (message.type === 'quit') stopped = true;
   if ('host' in message && message.host !== hostName) return; // not the business of this window's host
