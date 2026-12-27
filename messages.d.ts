@@ -68,7 +68,8 @@ export type FromWidget =
   | Reply
   | { type: 'quit' }
   | { type: 'window'; handle: number }
-  | { type: 'notify'; host: string; id?: string; sessionId: string; title: string; subtitle: string; body: string } // to one window only. No id: a session without a card
+  | { type: 'notify'; host: string; id?: string; sessionId: string; title: string; subtitle: string; body: string; stays: boolean } // to one window only. No id: a session without a card
+  | { type: 'unnotify'; host: string; sessionId: string }
   | { type: 'not raised' };
 
 /** What reaches the host half. The local extension adds the last two itself. */

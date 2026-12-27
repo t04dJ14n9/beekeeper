@@ -8,7 +8,7 @@
 
 ## Features
 
-- **Notified in VS Code.** A session that finishes, stops or asks for something shows as a VS Code notification. Click **Open** to go to its terminal, tmux pane or chat, in whichever window it is.
+- **Notified in VS Code.** A session that finishes, stops or asks for something shows as a VS Code notification. Click **Open** to go to its terminal, tmux pane or chat, in whichever window it is. Each session shows only its latest news.
 - **One list for all.** **Beekeeper: Show Sessions** lists every session on every connected machine, those that need you first.
 - **Answers in place.** Allow, deny or pick an option in the list, without leaving what you are doing.
 - **Quiet.** No icon, no sound, and the list never opens by itself.

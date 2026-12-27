@@ -17,6 +17,9 @@ const ENDPOINT = path.join(MAC ? APP_SUPPORT : process.env.LOCALAPPDATA!, 'agent
 const HOST = 't04dj14n9.beekeeper-host';
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+const NEW_LINE = '\u3000'.repeat(40); // VS Code drops line breaks, but these wide spaces fill the rest of a line and never start the next
+const notifications = new Map<string, () => void>(); // session -> closes its notification in this window
+
 let version: string;
 let hostName: string | undefined; // of the computer this window's agents run on
 let widgetPath: string;
@@ -230,6 +233,7 @@ async function open(): Promise<boolean> {
   socket = attempt;
   attempt.on('close', () => {
     socket = undefined;
+    for (const close of [...notifications.values()]) close(); // the next widget sends them again
     receive({ type: 'closed' });
     // The widget crashed or was replaced. After Quit, stay disconnected.
     if (!stopped) setTimeout(connected, 1000);
@@ -246,11 +250,32 @@ function isOlder(running: string): boolean {
   return running !== version && running.localeCompare(version, 'en', { numeric: true }) < 0;
 }
 
-/** Shows a request in this window. */
-async function notify({ host, id, sessionId, title, subtitle, body }: Extract<FromWidget, { type: 'notify' }>): Promise<void> {
+/** Shows news of a session in this window. Of all notifications, VS Code closes only that of a progress for us, so it is one. */
+function notify({ host, id, sessionId, title, subtitle, body, stays }: Extract<FromWidget, { type: 'notify' }>): void {
+  const key = JSON.stringify([host, sessionId]);
+  notifications.get(key)?.(); // only the latest of each session
   // VS Code would make a link of [text](command:...), which an agent can write too, and run the command on a click.
-  const text = `${title} (${subtitle}): ${body}`.replaceAll('](', '] (');
-  if (await vscode.window.showInformationMessage(text, 'Open')) write({ type: 'clicked', host, id, sessionId, title });
+  // It would also take $(text) for an icon and leave it out.
+  const text = `${title} (${subtitle})${NEW_LINE}${body}`.replaceAll('](', '] (').replaceAll('$(', '$\u200b(');
+  // Undocumented: a text here names the button, which is Cancel otherwise.
+  const options = { location: vscode.ProgressLocation.Notification, title: text, cancellable: 'Open' as unknown as boolean };
+  vscode.window.withProgress(options, (progress, token) => new Promise<void>((resolve) => {
+    progress.report({ increment: 0 }); // or a bar moves all the time
+    let seconds = 10; // as long as VS Code shows others, and as there only while the user is in the window
+    const timer = setInterval(() => {
+      if (!stays && vscode.window.state.focused && --seconds === 0) close();
+    }, 1000);
+    const close = () => {
+      clearInterval(timer);
+      if (notifications.get(key) === close) notifications.delete(key);
+      resolve();
+    };
+    notifications.set(key, close);
+    token.onCancellationRequested(() => {
+      close();
+      write({ type: 'clicked', host, id, sessionId, title });
+    });
+  }));
 }
 
 function receive(message: FromWidget | ToHost): void {
@@ -259,10 +284,8 @@ function receive(message: FromWidget | ToHost): void {
     return;
   }
   if (message.type === 'not raised') return raiseSlowly();
-  if (message.type === 'notify') {
-    notify(message);
-    return;
-  }
+  if (message.type === 'notify') return notify(message);
+  if (message.type === 'unnotify') return notifications.get(JSON.stringify([message.host, message.sessionId]))?.();
   if (message.type === 'quit') stopped = true;
   if ('host' in message && message.host !== hostName) return; // not the business of this window's host
   // Fails when the host extension is not installed in this window, which is fine.

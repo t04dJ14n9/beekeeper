@@ -18,14 +18,18 @@ const settings = { foldAfterSeconds: 10, sound: false, showIcon: true, notificat
 const shown = [];
 const disposable = { dispose() {} };
 const vscode = {
-  env: {},
+  env: {}, ProgressLocation: { Notification: 15 },
   extensions: { getExtension: () => ({}) }, // so that the host half does not start here
   commands: { registerCommand: () => disposable, executeCommand: async () => {} },
   workspace: { onDidChangeConfiguration: () => disposable, getConfiguration: () => settings },
   window: {
     state: { focused: true },
     onDidChangeWindowState: () => disposable,
-    showInformationMessage: async (...args) => (shown.push(args), args[1]), // the user clicks the button
+    withProgress: (options, task) => {
+      const one = { ...options, open: true };
+      shown.push(one);
+      return task({ report() {} }, { onCancellationRequested: (click) => (one.click = click) }).then(() => (one.open = false));
+    },
   },
 };
 const load = Module._load;
@@ -40,7 +44,7 @@ after(() => {
   fs.rmSync(home, { recursive: true, force: true, maxRetries: 5 });
 });
 
-test('a request shows in VS Code without links that run commands, and Open tells the widget', { timeout: 20_000 }, async () => {
+test('a request shows in VS Code without links that run commands, one for each session, and Open tells the widget', { timeout: 20_000 }, async () => {
   fs.mkdirSync(data, { recursive: true });
   fs.writeFileSync(path.join(data, 'endpoint.json'), JSON.stringify({ port: widget.address().port, token: 't', process: process.pid, version: '1.0.0' }));
   extension.activate({
@@ -57,8 +61,19 @@ test('a request shows in VS Code without links that run commands, and Open tells
   };
   assert.deepEqual(await next('config'), { type: 'config', ...settings });
 
+  const send = (message) => socket.write(JSON.stringify(message) + '\n');
+  const until = async (condition) => { while (!condition()) await new Promise((resolve) => setTimeout(resolve, 10)); };
   const from = { host: 'elsewhere', id: '1', sessionId: 's', title: 'Fix it' }; // also from a host that is not this window's
-  socket.write(JSON.stringify({ type: 'notify', ...from, subtitle: 'demo · elsewhere', body: 'Allow Bash? echo [this](command:evil)' }) + '\n');
-  assert.deepEqual(await next('clicked'), { type: 'clicked', ...from });
-  assert.deepEqual(shown, [['Fix it (demo · elsewhere): Allow Bash? echo [this] (command:evil)', 'Open']]);
+  const news = { type: 'notify', ...from, subtitle: 'demo · elsewhere', stays: true };
+  send({ ...news, body: 'Allow Bash? echo [this](command:evil) $(date)' });
+  send({ ...news, sessionId: 'other', body: 'Another session' });
+  send({ ...news, id: '2', body: 'Later' });
+  await until(() => shown.length === 3);
+  assert.equal(shown[0].title.replace(/\u3000+/, '\n'), 'Fix it (demo · elsewhere)\nAllow Bash? echo [this] (command:evil) $\u200b(date)');
+  await until(() => !shown[0].open); // a session has only its latest
+  assert.deepEqual(shown.map(({ open, cancellable }) => [open, cancellable]), [[false, 'Open'], [true, 'Open'], [true, 'Open']]);
+  shown[2].click();
+  assert.deepEqual(await next('clicked'), { type: 'clicked', ...from, id: '2' });
+  send({ type: 'unnotify', host: 'elsewhere', sessionId: 'other' });
+  await until(() => shown.every(({ open }) => !open));
 });

@@ -50,7 +50,8 @@ graph LR
 {"type":"reveal","host":"…","sessionId":"…","id":"…"}  // no id when opened from the session list
 {"type":"dismiss","host":"…","id":"…"}
 {"type":"quit"}                                   // the user chose Quit: don't start the widget again
-{"type":"notify","host":"…","id":"…","sessionId":"…","title":"…","subtitle":"…","body":"…"}  // to one window: show a request there
+{"type":"notify","host":"…","id":"…","sessionId":"…","title":"…","subtitle":"…","body":"…","stays":true}  // to one window: show it there, in place of the last one of that session
+{"type":"unnotify","host":"…","sessionId":"…"}    // close it
 
 {"type":"alive"}                                  // every 4 s without other news: proves that the widget can be reached
 {"type":"not here","host":"…","sessionId":"…"}    // in reply to reveal: this window does not show that session
@@ -89,12 +90,14 @@ The widget keeps the queue: questions and permissions first, then finished sessi
 
 A request comes as a notification, and highlighted in the list. A click on the notification goes to the session, as Open on the card does. When the request is settled, its notification goes as well. A session that has finished, failed or was interrupted sends one too, which goes once the user has seen it. So does a session that has waited for 2 seconds without a request, as when it asks something that no hook tells of.
 
+- Each session has only its latest one. If that told of a request which is now settled, an earlier request that still waits gets its own again.
 - It has no Allow button, since the system cuts long texts short and nothing may be approved unseen.
 - The list never opens by itself. If the user has turned notifications off, or not allowed them yet, or a Focus on the Mac silences them, only the icon tells of news.
 - A notification comes while the list is open too, since the list may close before the user looks.
 - **In VS Code:** unless `beekeeper.notifications` is set to `system`, the widget sends all of these to the window that had the focus last, and that window shows them. With no window connected, the system does.
-  - VS Code gives an extension no way to take such a notification back. So Open goes to the session even if the card is settled by then. A repeated one replaces the one before.
-  - VS Code makes a link of `[text](command:…)` in it, and runs the command on a click. An agent can write that too, so the extension breaks such links up.
+  - An extension can close only the notification of a progress. So it is one, at 0% and with a button that is called Open instead of Cancel, which is undocumented. Such a notification has no × and never hides by itself. So a result closes after 10 seconds in a focused window, and a request once it is settled or seen.
+  - VS Code drops line breaks. 40 ideographic spaces (U+3000) put the text on the line below the title at any width: at the end of a line they hang, and never start the next one. Other wide spaces and Unicode's line separators do not work. Checked in VS Code 1.151.1.
+  - VS Code makes a link of `[text](command:…)` in it, and runs the command on a click. An agent can write that too, so the extension breaks such links up. It also leaves out `$(text)`, as an icon, unless something is between the two characters.
 - **Mac:** see [below](#mac).
 - **Windows:** the widget has no installer package, so it enters a name for its notifications under `HKCU\Software\Classes\AppUserModelId`, with the COM class that Windows calls on a click, as Microsoft's [toolkit](https://github.com/CommunityToolkit/WindowsCommunityToolkit) does. That works from the notification centre too, where the event of the notification itself may not.
 

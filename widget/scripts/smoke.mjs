@@ -55,6 +55,7 @@ try {
   window.write({ type: 'clicked', ...from, id: '2' });
   await until('open the session of a request', () => window.has('reveal', '2'), 5);
   window.write({ type: 'withdraw', host: 'smoke', id: '3' });
+  await until('take back a notification', () => window.has('unnotify') && window.got.at(-1).id === '2', 5); // and tell of the earlier request again
   window.write({ type: 'clicked', ...from, id: '3' });
   await until('open the session of a settled request', () => window.has('reveal'), 5);
   if (other.got.some(({ type }) => type === 'notify')) throw new Error('the widget notified in the wrong window');
