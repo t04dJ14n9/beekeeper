@@ -16,6 +16,7 @@ const disposable = { dispose() {} };
 const commands = {};
 const sent = [];
 const opened = [];
+const links = [];
 const vscode = {
   TextEditorSelectionChangeKind: {},
   commands: {
@@ -23,6 +24,10 @@ const vscode = {
     executeCommand: async (name, message) => name === 'beekeeper.send' && !!sent.push(message),
   },
   workspace: {},
+  extensions: { getExtension: () => ({}) },
+  env: { uriScheme: 'vscode', openExternal: async (uri) => links.push(uri) },
+  Uri: { from: ({ scheme, authority, path: at }) => `${scheme}://${authority}${at}` },
+  TabInputCustom: class {}, TabInputWebview: class {}, TabInputTerminal: class {}, TabInputText: class {}, TabInputTextDiff: class {},
   window: {
     state: { focused: false },
     terminals: [],
@@ -37,9 +42,11 @@ const load = Module._load;
 Module._load = (request, ...rest) => (request === 'vscode' ? vscode : load(request, ...rest));
 const context = { subscriptions: [], extension: { packageJSON: { version: '0' } } };
 let agent;
+let codex;
 after(() => {
   for (const { dispose } of context.subscriptions) dispose();
   agent?.kill();
+  codex?.kill();
   fs.rmSync(home, { recursive: true, force: true, maxRetries: 5 });
 });
 
@@ -63,4 +70,22 @@ test('a tmux session shown elsewhere opens here only when no other window has it
   assert.equal(opened.length, 0);
   await commands['beekeeper.host.receive']({ type: 'reveal', host, sessionId: 's1', attach: true });
   assert.deepEqual(opened, [{ name: 'my work', shellPath: 'tmux', shellArgs: ['attach', '-t', '=my work:@1'] }]);
+
+  // Codex runs its threads in one process that belongs to no window. The panel can show any of them.
+  const thread = (sessionId) => fs.writeFileSync(path.join(home, '.beekeeper', 'agents', `${sessionId}.json`), JSON.stringify({ pid: process.ppid, sessionId, cwd: '/x/demo', agent: 'codex', app: 'vscode', status: 'idle', updatedAt: 5, host }));
+  const missing = (id) => sent.filter(({ type, sessionId }) => type === 'not here' && sessionId === id).length;
+  thread('t1');
+  vscode.window.state.focused = true;
+  await commands['beekeeper.host.receive']({ type: 'reveal', host, sessionId: 't1' });
+  assert.deepEqual([missing('t1'), links.length], [1, 0]);
+  await commands['beekeeper.host.receive']({ type: 'reveal', host, sessionId: 't1', attach: true });
+  assert.deepEqual([missing('t1'), links], [1, ['vscode://openai.chatgpt/local/t1']]);
+
+  // Unless a terminal has it, here one in tmux without a client.
+  thread('t2');
+  codex = spawn('sh', ['-c', 'sleep 60; :', 'resume', 't2'], { argv0: 'codex' });
+  await once(codex, 'spawn');
+  fs.writeFileSync(path.join(home, 'tmux'), `#!/bin/sh\n[ $1 = list-panes ] && echo "${codex.pid} %2 @2 other"\nexit 0\n`);
+  await commands['beekeeper.host.receive']({ type: 'reveal', host, sessionId: 't2' });
+  assert.deepEqual([links.length, opened.at(-1).shellArgs], [1, ['attach', '-t', '=other:@2']]);
 });
