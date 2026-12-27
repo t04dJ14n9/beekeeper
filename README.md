@@ -1,27 +1,28 @@
 # Beekeeper: Notifier for Agent Swarms
 
-An agent notifier to better swarm it: one small cross-platform widget for all your Claude Code, Codex and Cursor CLI sessions, on Windows and macOS, local and over SSH. It shows them all in one list, tells you when one needs you, and lets you answer without switching windows.
+**Manage many agents with VS Code's own notifications.** Beekeeper tells you when a Claude Code, Codex or Cursor CLI session finishes or needs you, and takes you there in one click. Local and over SSH, on Windows and macOS.
 
-![A question from an agent appears as a card and is answered there](docs/images/answer.gif)
+![The list of sessions in light and dark: a request to allow or deny, and four other sessions](docs/images/themes.png)
 
-## What it does
+*Made-up sessions, shown with the optional menu bar icon.*
 
-- **Answers from the card.** Allow or deny a command, or pick from a question's options. The card never takes your keyboard focus.
-- **Lists every session.** Those that wait for you come first and are highlighted. Then come the finished ones you have not looked at, in bold: click one to read its result. Below them are the ones at work and the idle ones. Run **Beekeeper: Show Sessions** from the Command Palette, or click the icon if you show it.
-- **Counts them on an icon, if you like.** Turn on `beekeeper.showIcon` to have one in the menu bar of a Mac or in the tray of Windows. `2/5` in the menu bar of a Mac means that two of five sessions have something for you, and `5` that none has. The tray icon on Windows shows only the first number. The icon changes while an agent waits for you.
-- **Knows what you have read.** Going to a session in VS Code marks its result as read, and nothing is sent for a session already on your screen (on a Mac, only for sessions in VS Code so far). VS Code does not tell of a click into a terminal that was the active one already, or away from it into a preview or settings tab, so while a preview or settings tab is open the card stays or comes anyway. In tmux it knows, with `set -s focus-events on` in `~/.tmux.conf`. Attach again after you add it.
-- **Goes there.** Click a session to bring up its VS Code terminal, tmux pane, chat, or tab in Windows Terminal or the Mac's Terminal. For other terminals on a Mac it brings up the app, not the exact window.
-- **Stays out of the way.** You get a notification in the VS Code window you used last whenever a session has finished, was interrupted or needs you. Click **Open** on it to go to the session. While VS Code is closed, a normal notification of Windows or macOS comes instead. The list never opens by itself. The list closes after 10 seconds, or when you click Hide, and on a Mac also when you click another window.
-- **Notifies outside VS Code, if you like.** You see the notifications in VS Code only while you are there. Set `beekeeper.notifications` to `system` to always get those of Windows or macOS. If you do not allow them, or a Focus on your Mac silences them, only the icon and the list tell you.
-- **Fits your screen.** Drag an edge or a corner to resize it. It remembers the size.
-- **Easy to read.** Results, plans and questions show as formatted Markdown. Commands show exactly as they will run.
-- **Makes a sound, if you like.** Turn on `beekeeper.sound` for two soft notes: rising when an agent waits for you, falling when one has finished.
+## Features
 
-The list opens at the top right on a Mac and at the bottom right on Windows, or at the icon if you show it. It follows your light or dark theme:
+- **Notified in VS Code.** A session that finishes, stops or asks for something shows as a VS Code notification. Click **Open** to go to its terminal, tmux pane or chat, in whichever window it is.
+- **One list for all.** **Beekeeper: Show Sessions** lists every session on every connected machine, those that need you first.
+- **Answers in place.** Allow, deny or pick an option in the list, without leaving what you are doing.
+- **Quiet.** No icon, no sound, and the list never opens by itself.
 
-![On a Mac, a request and four other sessions in the list under the menu bar icon, in light and dark](docs/images/themes.png)
+Beekeeper tries not to notify you of a session you are already looking at. This is best effort: VS Code does not always tell what is on screen, so now and then you get one anyway. In tmux, `set -s focus-events on` in `~/.tmux.conf` helps. Attach again after you add it.
 
-*The sessions are made up and the backgrounds drawn. The recording shows the widget on Windows, from before it had one list at the tray icon.*
+## Settings
+
+| Setting | Default | |
+|---|---|---|
+| `beekeeper.notifications` | `vscode` | `system` uses the notifications of macOS or Windows, which you also see outside VS Code. They come anyway while VS Code is closed. |
+| `beekeeper.showIcon` | off | An icon in the menu bar or tray that counts your sessions: `2/5` means that two of five have something for you. Windows shows only the first number. |
+| `beekeeper.sound` | off | Two soft notes: rising when an agent waits for you, falling when one has finished. |
+| `beekeeper.foldAfterSeconds` | 10 | When the list closes by itself. |
 
 ## How it works
 
@@ -88,7 +89,7 @@ Needed for agents on SSH hosts, and for opening a session's VS Code terminal or 
 1. Install [Beekeeper](https://marketplace.visualstudio.com/items?itemName=t04dj14n9.beekeeper) from the Marketplace.
 2. Run **Beekeeper: Install Hooks on This Machine** from the Command Palette.
 3. When you open an SSH window, Beekeeper offers to set up that host. Click **Set Up**: it installs its host part there, then asks before adding its hooks. For WSL or a container, run the same command as in step 2 in its window.
-4. If you use the notifications of macOS, allow Beekeeper in each Focus you use, Do Not Disturb included, or they go to Notification Center without a banner. In **System Settings → Focus**, choose the Focus, then **Allowed Apps → Add**. If Beekeeper is not listed, quit System Settings and look again.
+4. Only for the notifications of macOS: allow Beekeeper in each Focus you use, Do Not Disturb included, or they go to Notification Center without a banner. In **System Settings → Focus**, choose the Focus, then **Allowed Apps → Add**. If Beekeeper is not listed, quit System Settings and look again.
 
 Nothing else is needed: the hooks can use the Node.js that comes with VS Code.
 
