@@ -44,17 +44,18 @@ try {
   await sleep(500);
   window.write({ type: 'focused', process: 1 });
   const from = { host: 'smoke', sessionId: 's', project: 'demo', title: 'Smoke test' };
+  const aged = (sessionId, status, hours) => ({ sessionId, name: sessionId, project: 'demo', status, pid: 1, updatedAt: hours && Date.now() - hours * 3600_000 });
   for (const message of [
-    { type: 'sessions', host: 'smoke', sessions: [{ sessionId: 's', name: 'Smoke test', project: 'demo', status: 'busy', pid: 1 }] },
+    { type: 'sessions', host: 'smoke', sessions: [aged('s', 'busy', 1), aged('4h', 'idle', 4), aged('6h', 'idle', 6), aged('25h', 'idle', 25), aged('long', 'busy', 25), aged('untold', 'idle')] },
     { type: 'finished', ...from, id: '1', text: '# Done\n\n- **12** `tests`\n\n| a | b |\n|---|---|\n| 1 | 2 |' },
     { type: 'permission', ...from, id: '2', tool: 'Bash', detail: 'echo hello' },
     { type: 'question', ...from, id: '3', questions: [{ question: 'Use `main`?', multiSelect: false, options: [{ label: 'Yes' }, { label: 'No' }] }] },
     { type: 'show' },
   ]) window.write(message);
   await until('notify of every card', () => ['1', '2', '3'].every((id) => window.has('notify', id)), 5);
-  // One entry for the session, whatever it has, in every window.
+  // One entry for each session, whatever it has, in every window. Its age tells whether it is active, idle or left out.
   const listed = ({ got }) => got.filter(({ type }) => type === 'list').at(-1)?.sessions.map(({ sessionId, status }) => `${sessionId} ${status}`).join();
-  await until('list the session once', () => [window, other].every((w) => listed(w) === 's waiting'), 5);
+  await until('list the sessions', () => [window, other].every((w) => listed(w) === 's waiting,long busy,4h active,untold active,6h idle'), 5);
   window.write({ type: 'clicked', ...from, id: '2' });
   await until('open the session of a request', () => window.has('reveal', '2'), 5);
   window.write({ type: 'withdraw', host: 'smoke', id: '3' });

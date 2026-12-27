@@ -9,7 +9,7 @@
 ## Features
 
 - **Notified in VS Code.** A session that finishes, stops or asks for something shows as a VS Code notification. Click **Open** to go to its terminal, tmux pane or chat, in whichever window it is. Each session shows only its latest news.
-- **Every session in the status bar.** `2/5` there means that two of five have something for you. Click it to see them all, those that need you first, and pick one to go to it: Claude Code and Codex in terminals or their extensions, and Cursor CLI, on this computer and on every SSH host with an open VS Code window.
+- **Every session in the status bar.** Each has a button that goes straight to it, those that need you first. The robot icon after them opens the full list: Claude Code and Codex in terminals or their extensions, and Cursor CLI, on this computer and on every SSH host with an open VS Code window. A session is active for 5 hours after it last did something, then idle and only in the full list. After 24 hours it is left out until it does something again.
 - **Answers in place.** **Beekeeper: Show Sessions** opens a small window where you allow, deny or pick an option, without leaving what you are doing.
 - **Quiet.** No icon, no sound, and the list never opens by itself.
 

@@ -42,6 +42,10 @@ let pointed = []; // on a Mac, the elements under the pointer
 let openedAt = 0;
 let clickedAt = 0; // anywhere on the screen, as far as is known
 
+const HOUR = 60 * 60 * 1000;
+const ACTIVE = 5 * HOUR; // after its last activity. Then a session is idle
+const LISTED = 24 * HOUR; // then it is left out, unless it is at work
+
 const keyOf = ({ host, id }) => JSON.stringify([host, id]);
 const sessionOf = ({ host, sessionId }) => JSON.stringify([host, sessionId]);
 const onScreen = (message) => [...viewing.values()].includes(sessionOf(message));
@@ -78,6 +82,9 @@ function receive(message) {
     return;
   }
   if (message.type === 'sessions') {
+    // An older host half does not tell the time, so count from when we learned of the status.
+    const before = reports.get(message.connection)?.sessions ?? [];
+    for (const s of message.sessions) s.updatedAt ??= before.find((b) => b.sessionId === s.sessionId && b.status === s.status)?.updatedAt ?? Date.now();
     reports.set(message.connection, message);
     tellWaiting();
     update();
@@ -386,16 +393,19 @@ function showEverything() {
   open();
 }
 
-/** Every live session, by its key. Several windows report the same ones. */
-const liveSessions = () => new Map([...reports.values()].flatMap(({ host, sessions }) => sessions.map((s) => [sessionOf({ host, ...s }), { host, ...s }])));
+/** Every live session of the last day, by its key. Several windows report the same ones. */
+const liveSessions = () => new Map([...reports.values()].flatMap(({ host, sessions }) => sessions
+  .filter((s) => s.status === 'busy' || Date.now() - s.updatedAt < LISTED)
+  .map((s) => [sessionOf({ host, ...s }), { host, ...s }])));
+
+const stateOf = ({ status, updatedAt }) => (['waiting', 'busy'].includes(status) ? status : Date.now() - updatedAt < ACTIVE ? 'active' : 'idle');
 
 /** Lists the sessions that have no card above. */
 function listSessions(all, carded) {
-  const ranks = { waiting: 0, busy: 1 };
-  const rank = ({ status }) => ranks[status] ?? 2;
+  const rank = (session) => ['waiting', 'busy', 'active', 'idle'].indexOf(stateOf(session));
   const rows = [...all].filter(([key]) => !carded.has(key)).map(([, session]) => session).sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name)).map((session) => {
-    const row = el('button', { className: session.status === 'waiting' ? 'session waiting' : 'session', title: session.status ?? '' },
-      el('span', { className: `dot ${session.status in ranks ? session.status : ''}` }),
+    const row = el('button', { className: session.status === 'waiting' ? 'session waiting' : 'session', title: stateOf(session) },
+      el('span', { className: `dot ${stateOf(session)}` }),
       el('span', { className: 'name', textContent: session.name }),
       el('span', { className: 'from', textContent: from(session) }));
     row.onclick = () => {
@@ -450,15 +460,15 @@ function update() {
   return placed;
 }
 
-/** Sends every VS Code window the sessions for its status bar: those with a request first, then finished, busy and idle ones. */
+/** Sends every VS Code window the sessions for its status bar: those with a request first, then finished, busy, active and idle ones. */
 function tellWindows(all, queue) {
-  const sessions = new Map([...all].map(([key, s]) => [key, { host: s.host, sessionId: s.sessionId, title: s.name, from: from(s), status: ['waiting', 'busy'].includes(s.status) ? s.status : 'idle' }]));
+  const sessions = new Map([...all].map(([key, s]) => [key, { host: s.host, sessionId: s.sessionId, title: s.name, from: from(s), status: stateOf(s) }]));
   for (const { message } of queue) {
     const { host, sessionId, title } = message;
     if (message.type === 'finished' && sessions.get(sessionOf(message))?.status === 'waiting') continue; // a request counts for more
     sessions.set(sessionOf(message), { host, sessionId, title, from: from(message), status: message.type === 'finished' ? 'finished' : 'waiting' });
   }
-  const order = ['waiting', 'finished', 'busy', 'idle'];
+  const order = ['waiting', 'finished', 'busy', 'active', 'idle'];
   const sorted = [...sessions.values()].sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status) || a.title.localeCompare(b.title));
   const text = JSON.stringify(sorted);
   if (text === listed) return;
@@ -549,6 +559,7 @@ panel.addEventListener('click', (event) => {
 
 await listen('message', ({ payload }) => receive(payload));
 await listen('icon-moved', update);
+setInterval(update, 60_000); // sessions become idle, and leave the list, without any news
 await listen('notification', ({ payload: session }) => {
   if (cards.has(notified.get(session))) openSession(notified.get(session));
   else if (waits.has(session)) goTo(liveSessions().get(session));

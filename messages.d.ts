@@ -33,6 +33,7 @@ export interface SessionReport {
   agent?: Agent;
   app?: string;
   pid: number;
+  updatedAt?: number; // when its status last changed. Not from a host half before 0.15
 }
 
 /** From the host half, through the local extension or standalone.js. */
@@ -62,7 +63,7 @@ export interface ListedSession {
   sessionId: string;
   title: string;
   from: string; // agent, project and host
-  status: 'waiting' | 'finished' | 'busy' | 'idle';
+  status: 'waiting' | 'finished' | 'busy' | 'active' | 'idle'; // active: did something in the last hours
 }
 
 /** What the user did on a card or in the list. */
