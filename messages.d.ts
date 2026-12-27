@@ -33,8 +33,13 @@ export interface SessionReport {
   agent?: Agent;
   app?: string;
   pid: number;
-  updatedAt?: number; // when its status last changed. Not from a host half before 0.15
+  updatedAt?: number; // when its status last changed. Not from a host half before 0.15, and neither are the next two
+  cwd?: string;
+  entrypoint?: string; // Claude only
 }
+
+/** What is needed to resume a session. */
+export type Resumable = Pick<SessionReport, 'cwd' | 'agent' | 'app' | 'entrypoint'>;
 
 /** From the host half, through the local extension or standalone.js. */
 export type HostMessage =
@@ -49,7 +54,7 @@ export type HostMessage =
 export type ToWidget =
   | HostMessage
   | { type: 'hello'; token: string | undefined }
-  | { type: 'config'; foldAfterSeconds: number; sound: boolean; showIcon: boolean; notifications: 'system' | 'vscode' }
+  | { type: 'config'; foldAfterSeconds: number; sound: boolean; showIcon: boolean; notifications: 'system' | 'vscode'; folder?: string }
   | { type: 'focused'; process: number }
   | { type: 'raise'; process: number; handle?: number; name?: string }
   | { type: 'local'; host: string }
@@ -63,14 +68,14 @@ export interface ListedSession {
   sessionId: string;
   title: string;
   from: string; // agent, project and host
-  status: 'waiting' | 'finished' | 'busy' | 'active' | 'idle'; // active: did something in the last hours
+  status: 'waiting' | 'finished' | 'busy' | 'active' | 'idle' | 'closed'; // active: did something in the last hours
 }
 
 /** What the user did on a card or in the list. */
 export type Reply =
   | { type: 'answer'; host: string; id: string; answers: Record<string, string> }
   | { type: 'decision'; host: string; id: string; allow: boolean }
-  | { type: 'reveal'; host: string; sessionId: string; id?: string; attach?: boolean } // attach: no window shows it, so open it here from tmux
+  | { type: 'reveal'; host: string; sessionId: string; id?: string; attach?: boolean; session?: Resumable } // attach: no window shows it, so open it here from tmux or resume it
   | { type: 'dismiss'; host: string; id: string }
   | { type: 'seen'; host: string; id: string }; // a held card, by a user who is at the session itself
 
@@ -80,6 +85,7 @@ export type FromWidget =
   | { type: 'window'; handle: number }
   | { type: 'notify'; host: string; id?: string; sessionId: string; title: string; subtitle: string; body: string; stays: boolean } // to one window only. No id: a session without a card
   | { type: 'unnotify'; host: string; sessionId: string }
+  | { type: 'open folder'; cwd: string; folder?: string } // to one window: no window of that computer is open. folder: of the last one there
   | { type: 'nowhere'; text: string } // to one window: the session that the user picked cannot be opened
   | { type: 'list'; sessions: ListedSession[] } // every session, whenever something changes
   | { type: 'not raised' };

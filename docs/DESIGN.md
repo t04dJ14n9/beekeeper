@@ -106,11 +106,18 @@ A request comes as a notification, and highlighted in the list. A click on the n
 
 Every VS Code window has one item in the status bar with the numbers of the menu bar icon. A click opens VS Code's own picker with every session once, under the headings Needs you, Finished, Working, Active and Idle. The widget sends each window the whole list whenever it changes, since a window by itself knows only the sessions of its own host. Picking one does the same as Open on a notification.
 
-If no window shows the picked session, the widget asks once more with `attach`, and one window opens a new terminal attached to its tmux session. So a session whose terminal is on another computer still opens. If that is not possible either, the window says so.
+A picked session opens at the first of these that works:
+
+1. Where it is: the VS Code window, terminal or tmux client that shows it.
+2. In a new terminal attached to its tmux session. The widget asks the windows again with `attach` once all have said `not here`, so a session whose terminal is on another computer opens too.
+3. Resumed, in the extension it came from if its folder is open, or else in a terminal with `claude --resume`, `codex resume` or `cursor-agent --resume`. Not while it is at work elsewhere: a second copy would get in its way. Then the window says so.
+4. If no window of its computer is open, the widget asks one to open the last folder there, or the session's own, and goes on with 2 when the new window reports.
+
+The widget keeps every session of the last day in `localStorage`, with its folder. One that is gone from the reports is listed as closed. That includes sessions which the user ended, and those of a host whose windows are all closed.
 
 A session is active until 5 hours after its status last changed, and then idle. After 24 hours it is left out everywhere, also if it says that it is busy: one on a host had said so for 24 days. A host half before 0.15 does not send the time, so the widget counts from when it learned of the status.
 
-- Remote sessions come from the host half in a VS Code window. A host without an open window is not in the list.
+- Remote sessions come from the host half in a VS Code window. New ones on a host without an open window are not in the list.
 - Codex and Cursor keep no list of running sessions, so theirs appear with the first hook that runs.
 
 ### Size

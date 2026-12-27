@@ -282,15 +282,15 @@ function isOlder(running: string): boolean {
   return running !== version && running.localeCompare(version, 'en', { numeric: true }) < 0;
 }
 
-const HEADINGS = { waiting: 'Needs you', finished: 'Finished', busy: 'Working', active: 'Active', idle: 'Idle' };
-const ICONS = { waiting: 'bell-dot', finished: 'pass', busy: 'sync', active: 'circle-filled', idle: 'circle-outline' };
+const HEADINGS = { waiting: 'Needs you', finished: 'Finished', busy: 'Working', active: 'Active', idle: 'Idle', closed: 'Closed' };
+const ICONS = { waiting: 'bell-dot', finished: 'pass', busy: 'sync', active: 'circle-filled', idle: 'circle-outline', closed: 'history' };
 
 function showSessions(list: ListedSession[]): void {
   sessions = list;
   const count = (status: ListedSession['status']) => list.filter((session) => session.status === status).length;
   const news = count('waiting') + count('finished');
-  statusBar.text = `$(${count('waiting') ? 'bell-dot' : 'hubot'}) ${news ? `${news}/` : ''}${list.length}`;
-  statusBar.tooltip = `Agent sessions: ${list.length}. ${count('waiting')} need you, ${count('finished')} finished, ${count('busy')} working.`;
+  statusBar.text = `$(${count('waiting') ? 'bell-dot' : 'hubot'}) ${news ? `${news}/` : ''}${list.length - count('closed')}`;
+  statusBar.tooltip = `Agent sessions: ${list.length - count('closed')}. ${count('waiting')} need you, ${count('finished')} finished, ${count('busy')} working.`;
   statusBar.accessibilityInformation = { label: statusBar.tooltip };
   if (picker) fill(picker);
 }
@@ -367,6 +367,14 @@ function notify({ host, id, sessionId, title, subtitle, body, stays }: Extract<F
   }));
 }
 
+/** Opens a window for a session of a computer that has none: the last folder there if it holds the session's, or else that. */
+function openFolder({ cwd, folder }: Extract<FromWidget, { type: 'open folder' }>): void {
+  const last = folder ? vscode.Uri.parse(folder) : undefined;
+  const own = last && last.scheme !== 'file' ? last.with({ path: cwd }) : vscode.Uri.file(cwd);
+  const holds = last && `${own.path}/`.startsWith(`${last.path.replace(/\/$/, '')}/`);
+  vscode.commands.executeCommand('vscode.openFolder', holds ? last : own, { forceNewWindow: true });
+}
+
 function receive(message: FromWidget | ToHost): void {
   if (message.type === 'window') {
     handle = message.handle;
@@ -375,6 +383,10 @@ function receive(message: FromWidget | ToHost): void {
   if (message.type === 'not raised') return raiseSlowly();
   if (message.type === 'notify') return notify(message);
   if (message.type === 'list') return showSessions(message.sessions);
+  if (message.type === 'open folder') {
+    openFolder(message);
+    return;
+  }
   if (message.type === 'nowhere') {
     vscode.window.showInformationMessage(withoutIcons(message.text));
     return;
@@ -394,5 +406,6 @@ function write(message: ToWidget): boolean {
 
 function sendConfig(): void {
   const { foldAfterSeconds, sound, showIcon, notifications } = vscode.workspace.getConfiguration('beekeeper');
-  write({ type: 'config', foldAfterSeconds, sound, showIcon, notifications });
+  const folder = vscode.workspace.workspaceFolders?.[0].uri.toString(); // to open it again once it is closed
+  write({ type: 'config', foldAfterSeconds, sound, showIcon, notifications, folder });
 }

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import * as vscode from 'vscode';
-import type { ToHost } from '../../messages';
+import type { Resumable, ToHost } from '../../messages';
 import * as core from './core';
 import type { Session } from './core';
 import { addAllHooks, hookFiles, writeScripts } from './install';
@@ -79,8 +79,8 @@ function receive(message: ToHost): Promise<unknown> | undefined {
   if (message.type === 'connected') viewing = undefined;
   reporter.receive(message);
   if (message.type === 'reveal' && message.host === core.HOST) {
-    const { host, sessionId, attach } = message;
-    return reveal(sessionId, attach).then((found) => found || reporter.send({ type: 'not here', host, sessionId }));
+    const { host, sessionId, attach, session } = message;
+    return reveal(sessionId, attach, session).then((found) => found || reporter.send({ type: 'not here', host, sessionId }));
   }
 }
 
@@ -137,36 +137,17 @@ async function inputAt(shell: number): Promise<number> {
 }
 
 /** False if this window does not show the session. */
-async function reveal(sessionId: string, attach = false): Promise<boolean> {
+async function reveal(sessionId: string, attach = false, closed?: Resumable): Promise<boolean> {
   const session = core.readSessions().find((s) => s.sessionId === sessionId);
-  if (!session) return false;
+  if (!session) return attach && !!closed && resume(sessionId, closed);
+  // Its terminal or window is out of reach. While it works, a second copy would get in its way.
+  const again = async () => attach && !['busy', 'waiting'].includes(session.status) && resume(sessionId, session);
   const codexTerminal = session.agent === 'codex' ? await codexIn(sessionId) : undefined;
   const chain = await parentsOf(codexTerminal ?? session.pid);
-  /** Only one window opens what none has, if possible one that has the project open. */
-  const mine = async () => {
-    const here = vscode.workspace.workspaceFolders?.some(({ uri }) => !path.relative(uri.fsPath, session.cwd).startsWith('..'));
-    if (!here) await new Promise((resolve) => setTimeout(resolve, 500));
-    return claim(sessionId);
-  };
 
-  if (session.entrypoint === 'claude-vscode') {
-    if (!chain.includes(process.pid)) return false;
-    await focusWindow();
-    // The last argument, undocumented, keeps to the user's side bar or tab setting. Without it, the command changes that setting.
-    const options = { programmatic: 'honor-preferred-location' };
-    await vscode.commands.executeCommand('claude-vscode.editor.open', sessionId, undefined, undefined, undefined, undefined, options);
-    return true;
-  }
-  const showThread = async () => {
-    await focusWindow();
-    // VS Code hands a link to its active window, so wait until that is this one.
-    for (let i = 0; i < 40 && !vscode.window.state.focused; i++) await new Promise((resolve) => setTimeout(resolve, 50));
-    // Undocumented: the path the Codex extension gives a thread, both in its tabs and in links to its side panel.
-    await vscode.env.openExternal(vscode.Uri.from({ scheme: vscode.env.uriScheme, authority: 'openai.chatgpt', path: `/local/${sessionId}` }));
-    return true;
-  };
+  if (session.entrypoint === 'claude-vscode') return chain.includes(process.pid) ? showChat(sessionId) : again();
   /** Codex may run all threads in one process of its own, which tells nothing about their windows. */
-  const showThreadAnywhere = async () => attach && !!vscode.extensions.getExtension('openai.chatgpt') && (!(await mine()) || showThread());
+  const showThreadAnywhere = async () => attach && hasCodex() && (!(await mine(sessionId, session.cwd)) || showThread(sessionId));
   if (session.app === 'vscode' && !codexTerminal) {
     for (const { input, group } of vscode.window.tabGroups.all.flatMap(({ tabs }) => tabs)) {
       if (!(input instanceof vscode.TabInputCustom) || input.uri.scheme !== 'openai-codex' || input.uri.path !== `/local/${sessionId}`) continue;
@@ -174,7 +155,7 @@ async function reveal(sessionId: string, attach = false): Promise<boolean> {
       await vscode.commands.executeCommand('vscode.openWith', input.uri, 'chatgpt.conversationEditor', group.viewColumn);
       return true;
     }
-    return chain.includes(process.pid) ? showThread() : showThreadAnywhere();
+    return chain.includes(process.pid) ? showThread(sessionId) : showThreadAnywhere();
   }
   if (session.app === 'desktop') return true; // the widget opens it
   const terminals = vscode.window.terminals.map((terminal) => ({ terminal, shell: shellOf(terminal) }));
@@ -192,7 +173,7 @@ async function reveal(sessionId: string, attach = false): Promise<boolean> {
   };
   const places = (await tmux('list-panes', '-a', '-F', '#{pane_pid} #{pane_id} #{window_id} #{session_name}'))
     .filter(([pid]) => chain.includes(Number(pid)));
-  if (!places.length) return (await show(chain)) || (session.agent === 'codex' && showThreadAnywhere());
+  if (!places.length) return (await show(chain)) || (session.agent === 'codex' && (await showThreadAnywhere())) || again();
 
   // Use a client that already shows this session's group. Never take over one that shows something else.
   const [, pane, window, name] = places[0];
@@ -205,10 +186,53 @@ async function reveal(sessionId: string, attach = false): Promise<boolean> {
   }
   // No client, or only ones elsewhere: one window attaches a new terminal.
   if (clients.length && !attach) return false; // another window may have it
-  if (!(await mine())) return true; // another window does it
+  if (!(await mine(sessionId, session.cwd))) return true; // another window does it
   await focusWindow();
   const terminal = vscode.window.createTerminal({ name, shellPath: 'tmux', shellArgs: ['attach', '-t', `=${name}:${window}`] });
   terminal.show();
+  return true;
+}
+
+const hasProject = (cwd: string) => !!vscode.workspace.workspaceFolders?.some(({ uri }) => !path.relative(uri.fsPath, cwd).startsWith('..'));
+
+/** Only one window opens what none has, if possible one that has the project open. */
+async function mine(sessionId: string, cwd: string): Promise<boolean> {
+  if (!hasProject(cwd)) await new Promise((resolve) => setTimeout(resolve, 500));
+  return claim(sessionId);
+}
+
+/** Opens a session of Claude in its VS Code extension. */
+async function showChat(sessionId: string): Promise<boolean> {
+  await focusWindow();
+  // The last argument, undocumented, keeps to the user's side bar or tab setting. Without it, the command changes that setting.
+  const options = { programmatic: 'honor-preferred-location' };
+  await vscode.commands.executeCommand('claude-vscode.editor.open', sessionId, undefined, undefined, undefined, undefined, options);
+  return true;
+}
+
+const hasCodex = () => !!vscode.extensions.getExtension('openai.chatgpt');
+
+/** Opens a thread of Codex in its VS Code extension. */
+async function showThread(sessionId: string): Promise<boolean> {
+  await focusWindow();
+  // VS Code hands a link to its active window, so wait until that is this one.
+  for (let i = 0; i < 40 && !vscode.window.state.focused; i++) await new Promise((resolve) => setTimeout(resolve, 50));
+  // Undocumented: the path the Codex extension gives a thread, both in its tabs and in links to its side panel.
+  await vscode.env.openExternal(vscode.Uri.from({ scheme: vscode.env.uriScheme, authority: 'openai.chatgpt', path: `/local/${sessionId}` }));
+  return true;
+}
+
+/** Continues a session whose window is closed or out of reach, where it was: in the extension of its agent or in a terminal. */
+async function resume(sessionId: string, { cwd, agent, app, entrypoint }: Resumable): Promise<boolean> {
+  if (!cwd || !fs.existsSync(cwd) || !/^[\w-]+$/.test(sessionId)) return false; // the id goes into a command
+  if (!(await mine(sessionId, cwd))) return true; // another window does it
+  if (app === 'vscode' && hasCodex()) return showThread(sessionId);
+  // The extension finds only the sessions of the folder that is open.
+  if (entrypoint === 'claude-vscode' && hasProject(cwd) && vscode.extensions.getExtension('anthropic.claude-code')) return showChat(sessionId);
+  await focusWindow();
+  const terminal = vscode.window.createTerminal({ cwd });
+  terminal.show();
+  terminal.sendText({ codex: `codex resume ${sessionId}`, cursor: `cursor-agent --resume ${sessionId}`, claude: `claude --resume ${sessionId}` }[agent ?? 'claude']);
   return true;
 }
 

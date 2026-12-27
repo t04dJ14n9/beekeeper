@@ -29,6 +29,9 @@ let notifying = Promise.resolve(); // the system takes notifications and takes t
 const waits = new Map(); // session that waits for the user -> the timer of its notification, if it had no card
 const viewing = new Map(); // VS Code window's connection -> the session on screen there
 const windows = new Set(); // connections of the VS Code windows that can show a notification, the last one used at the end
+const known = new Map(JSON.parse(localStorage.known ?? '[]')); // every session of the last day, also when it or its window is closed
+const folders = JSON.parse(localStorage.folders ?? '{}'); // host -> the folder of its last VS Code window
+const opened = new Map(); // VS Code window's connection -> its folder
 let folded = false;
 let timer;
 let movedAt = 0;
@@ -63,6 +66,7 @@ function receive(message) {
     localStorage.config = JSON.stringify(config);
     if (message.notifications) windows.add(message.connection); // older extensions can't show any
     listed = undefined; // a new window has no list yet
+    if (message.folder) opened.set(message.connection, message.folder);
     if (configured && wasSilent) ring(true); // lets the user hear what they just turned on
     configured = true;
     startCountdown();
@@ -73,6 +77,7 @@ function receive(message) {
     if (message.type === 'disconnected') {
       reports.delete(message.connection);
       windows.delete(message.connection);
+      opened.delete(message.connection);
     }
     look(message);
     return;
@@ -86,6 +91,7 @@ function receive(message) {
     const before = reports.get(message.connection)?.sessions ?? [];
     for (const s of message.sessions) s.updatedAt ??= before.find((b) => b.sessionId === s.sessionId && b.status === s.status)?.updatedAt ?? Date.now();
     reports.set(message.connection, message);
+    remember(message);
     tellWaiting();
     update();
     return;
@@ -253,6 +259,7 @@ function openButton(key) {
 /** Goes to the session of a card. A request stays until it is settled. */
 function openSession(key) {
   const { message } = cards.get(key);
+  if (!hasReport(message.host)) return goTo({ ...message, name: message.title });
   openInApp({ ...message, name: message.title });
   reply(key, { type: 'reveal' }, message.type !== 'finished');
 }
@@ -260,7 +267,44 @@ function openSession(key) {
 /** Goes to a session that has no card. */
 function goTo(session) {
   openInApp(session);
-  invoke('send', { message: { type: 'reveal', host: session.host, sessionId: session.sessionId } });
+  if (hasReport(session.host)) invoke('send', { message: { type: 'reveal', host: session.host, sessionId: session.sessionId } });
+  else openWindow(session);
+}
+
+const hasReport = (host) => [...reports.values()].some((report) => report.host === host);
+
+/** Keeps what it takes to open a session again, and goes on once a window has opened for one. */
+function remember({ connection, host, sessions }) {
+  for (const s of sessions) known.set(sessionOf({ host, ...s }), { host, ...s });
+  for (const [key, { updatedAt }] of known) if (Date.now() - updatedAt >= LISTED) known.delete(key);
+  localStorage.known = JSON.stringify([...known]);
+  if (!windows.has(connection)) return;
+  if (opened.has(connection)) {
+    folders[host] = opened.get(connection);
+    localStorage.folders = JSON.stringify(folders);
+  }
+  if (wanted?.opening > Date.now() && JSON.parse(wanted.session)[0] === host) {
+    wanted.opening = 0;
+    attach();
+  }
+}
+
+/** Asks for the wanted session once more: no window has it, but one may open it from tmux or resume it. */
+function attach() {
+  const [host, sessionId] = JSON.parse(wanted.session);
+  const { cwd, agent, app, entrypoint } = known.get(wanted.session) ?? {};
+  wanted.attach = true;
+  wanted.without = new Set(['terminal']);
+  invoke('send', { message: { type: 'reveal', host, sessionId, attach: true, session: { cwd, agent, app, entrypoint } } });
+}
+
+/** Opens a VS Code window on the computer of the wanted session. Once it reports, `remember` goes on. */
+function openWindow({ host }) {
+  const { cwd } = known.get(wanted.session) ?? {};
+  const connection = [...windows].at(-1);
+  if (!cwd || connection === undefined || (host !== localHost && !folders[host])) return tellNowhere();
+  wanted.opening = Date.now() + 3 * 60_000; // connecting to a host can take a while
+  invoke('send_to', { connection, message: { type: 'open folder', cwd, folder: folders[host] } });
 }
 
 // What VS Code cannot open: threads of the Codex desktop app, and this PC's plain terminals.
@@ -268,7 +312,7 @@ function openInApp({ host, sessionId, name }) {
   const session = [...reports.values()].filter((r) => r.host === host).flatMap((r) => r.sessions)
     .find((s) => s.sessionId === sessionId && s.pid); // a window with an older extension reports no process
   wanted = { session: sessionOf({ host, sessionId }), name, without: new Set(session ? [] : ['terminal']) };
-  if (session?.app === 'desktop') invoke('open_codex_thread', { id: sessionId });
+  if ((session ?? known.get(wanted.session))?.app === 'desktop') invoke('open_codex_thread', { id: sessionId });
   else if (session && host === localHost) {
     invoke('raise_terminal', { process: session.pid, name: session.name }).then((raised) => raised || notHere({ host, sessionId }, 'terminal'));
   }
@@ -281,13 +325,14 @@ function notHere(message, where) {
   const places = [...reports].filter(([, { host }]) => host === message.host).map(([connection]) => connection);
   if (message.host === localHost) places.push('terminal');
   if (!places.every((place) => wanted.without.has(place))) return;
-  if (!wanted.attach) { // no window has it, but one may open it from tmux
-    wanted.attach = true;
-    wanted.without = new Set(['terminal']);
-    invoke('send', { message: { type: 'reveal', host: message.host, sessionId: message.sessionId, attach: true } });
-    return;
-  }
-  const text = `“${wanted.name}” is not open in any window here. Its window may have been closed, or it is open on another computer.`;
+  if (!wanted.attach) return attach();
+  // Only the reporter of this PC is left, which has no window.
+  if (wanted.opening === undefined && ![...reports].some(([connection, { host }]) => host === message.host && windows.has(connection))) return openWindow(message);
+  tellNowhere();
+}
+
+function tellNowhere() {
+  const text = `“${wanted.name}” could not be opened. It may be at work in a window or terminal on another computer.`;
   wanted = undefined;
   const connection = [...windows].at(-1);
   if (config.notifications === 'vscode' && connection !== undefined) {
@@ -472,7 +517,7 @@ function update() {
   return placed;
 }
 
-/** Sends every VS Code window the sessions for its status bar: those with a request first, then finished, busy, active and idle ones. */
+/** Sends every VS Code window the sessions for its status bar: those with a request first, then finished, busy, active, idle and closed ones. */
 function tellWindows(all, queue) {
   const sessions = new Map([...all].map(([key, s]) => [key, { host: s.host, sessionId: s.sessionId, title: s.name, from: from(s), status: stateOf(s) }]));
   for (const { message } of queue) {
@@ -480,7 +525,12 @@ function tellWindows(all, queue) {
     if (message.type === 'finished' && sessions.get(sessionOf(message))?.status === 'waiting') continue; // a request counts for more
     sessions.set(sessionOf(message), { host, sessionId, title, from: from(message), status: message.type === 'finished' ? 'finished' : 'waiting' });
   }
-  const order = ['waiting', 'finished', 'busy', 'active', 'idle'];
+  const running = new Set([...reports.values()].flatMap(({ host, sessions: all }) => all.map((s) => sessionOf({ host, ...s }))));
+  for (const [key, s] of known) {
+    if (sessions.has(key) || running.has(key) || Date.now() - s.updatedAt >= LISTED) continue;
+    sessions.set(key, { host: s.host, sessionId: s.sessionId, title: s.name, from: from(s), status: 'closed' });
+  }
+  const order = ['waiting', 'finished', 'busy', 'active', 'idle', 'closed'];
   const sorted = [...sessions.values()].sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status) || a.title.localeCompare(b.title));
   const text = JSON.stringify(sorted);
   if (text === listed) return;

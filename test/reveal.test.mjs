@@ -32,7 +32,7 @@ const vscode = {
     state: { focused: false },
     terminals: [],
     tabGroups: { activeTabGroup: {}, all: [], onDidChangeTabs: () => disposable, onDidChangeTabGroups: () => disposable },
-    createTerminal: (options) => (opened.push(options), { show() {} }),
+    createTerminal: (options) => (opened.push(options), { show() {}, sendText: (text) => (options.text = text) }),
     onDidChangeTextEditorSelection: () => disposable,
     onDidChangeActiveTerminal: () => disposable,
     onDidOpenTerminal: () => disposable,
@@ -88,4 +88,25 @@ test('a tmux session shown elsewhere opens here only when no other window has it
   fs.writeFileSync(path.join(home, 'tmux'), `#!/bin/sh\n[ $1 = list-panes ] && echo "${codex.pid} %2 @2 other"\nexit 0\n`);
   await commands['beekeeper.host.receive']({ type: 'reveal', host, sessionId: 't2' });
   assert.deepEqual([links.length, opened.at(-1).shellArgs], [1, ['attach', '-t', '=other:@2']]);
+
+  // One whose window is closed goes on in a new terminal, in its folder.
+  const reveal = (sessionId, session) => commands['beekeeper.host.receive']({ type: 'reveal', host, sessionId, attach: true, session });
+  await reveal('gone', { cwd: home, entrypoint: 'cli' });
+  assert.deepEqual(opened.at(-1), { cwd: home, text: 'claude --resume gone' });
+  await reveal('gone2', { cwd: home, agent: 'codex', app: 'cli' });
+  assert.equal(opened.at(-1).text, 'codex resume gone2');
+  const before = opened.length;
+  await reveal('x; rm -rf y', { cwd: home });
+  await reveal('gone3', { cwd: path.join(home, 'no such folder') });
+  // Nor one that is at work out of reach.
+  fs.writeFileSync(path.join(home, 'tmux'), '#!/bin/sh\nexit 0\n');
+  const claude = path.join(home, '.claude', 'sessions', `${agent.pid}.json`);
+  const busy = { ...JSON.parse(fs.readFileSync(claude, 'utf8')), status: 'busy', cwd: home };
+  fs.writeFileSync(claude, JSON.stringify(busy));
+  await reveal('s1');
+  assert.deepEqual([opened.length, missing('x; rm -rf y'), missing('gone3'), missing('s1')], [before, 1, 1, 2]);
+  fs.writeFileSync(claude, JSON.stringify({ ...busy, status: 'idle' }));
+  await until(() => !fs.existsSync(path.join(home, '.beekeeper', 'claim-s1'))); // from the first time
+  await reveal('s1');
+  assert.equal(opened.at(-1).text, 'claude --resume s1');
 });

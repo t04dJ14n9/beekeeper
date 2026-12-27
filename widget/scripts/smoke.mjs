@@ -29,14 +29,14 @@ try {
   if (left !== undefined) throw new Error(`the widget left at once: ${left}`);
   const { port, token, version } = JSON.parse(readFileSync(endpoint, 'utf8'));
   // A VS Code window, with the messages that it got.
-  const openWindow = () => {
+  const openWindow = (folder) => {
     const window = { open: true, got: [], write: (message) => socket.write(JSON.stringify(message) + '\n') };
     const socket = connect(port, '127.0.0.1').on('error', () => {}).on('close', () => (window.open = false));
     createInterface({ input: socket }).on('error', () => {}).on('line', (line) => window.got.push(JSON.parse(line)));
     window.close = () => socket.end();
     window.has = (type, id) => window.got.some((message) => message.type === type && message.id === id);
     window.write({ type: 'hello', token });
-    window.write({ type: 'config', foldAfterSeconds: 10, sound: false, showIcon: false, notifications: 'vscode' });
+    window.write({ type: 'config', foldAfterSeconds: 10, sound: false, showIcon: false, notifications: 'vscode', folder });
     return window;
   };
   const window = openWindow();
@@ -71,7 +71,21 @@ try {
   await until('ask to open it from tmux', () => window.got.at(-1).attach, 5);
   for (const w of [window, other]) w.write({ type: 'not here', host: 'smoke', sessionId: 's' });
   await until('say that it is nowhere', () => window.got.at(-1).type === 'nowhere' || other.got.at(-1).type === 'nowhere', 5);
-  await sleep(2000);
+  // A computer whose windows are all closed: a window there is opened again, and then resumes the session.
+  const far = { type: 'sessions', host: 'far', sessions: [{ ...aged('f', 'idle', 1), cwd: '/work/demo', entrypoint: 'cli' }] };
+  const last = openWindow('vscode-remote://ssh-remote%2Bfar/work');
+  last.write(far);
+  await until('list a session of another computer', () => listed(window).includes('f active'), 5);
+  last.close();
+  await until('list it as closed', () => listed(window).includes('f closed'), 5);
+  window.write({ type: 'focused', process: 1 });
+  window.write({ type: 'clicked', host: 'far', sessionId: 'f', title: 'f' });
+  await until('open its folder', () => window.got.some(({ type, cwd, folder }) => type === 'open folder' && cwd === '/work/demo' && folder.endsWith('far/work')), 5);
+  const again = openWindow('vscode-remote://ssh-remote%2Bfar/work');
+  again.write({ ...far, sessions: [] });
+  await until('resume it there', () => again.got.some(({ type, attach, session }) => type === 'reveal' && attach && session.cwd === '/work/demo'), 5);
+  again.close();
+  await sleep(1000);
   if (!window.open || left !== undefined) throw new Error('the widget did not keep running');
   window.close();
   other.close();
