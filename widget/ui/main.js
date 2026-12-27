@@ -27,7 +27,7 @@ let expanded = false; // opened by the user, so it stays when nothing is left to
 const notified = new Map(); // session -> the card that its notification tells of, or the session itself without a card
 let notifying = Promise.resolve(); // the system takes notifications and takes them back in the order that we ask
 const waits = new Map(); // session that waits for the user -> the timer of its notification, if it had no card
-const viewing = new Map(); // VS Code window's connection -> the session on screen there
+const viewing = new Map(); // VS Code window's connection -> the sessions on screen there
 const windows = new Set(); // connections of the VS Code windows that can show a notification, the last one used at the end
 const known = new Map(JSON.parse(localStorage.known ?? '[]')); // every session of the last day, also when it or its window is closed
 const folders = JSON.parse(localStorage.folders ?? '{}'); // host -> the folder of its last VS Code window
@@ -51,7 +51,7 @@ const LISTED = 24 * HOUR; // then it is left out. One that still says it is busy
 
 const keyOf = ({ host, id }) => JSON.stringify([host, id]);
 const sessionOf = ({ host, sessionId }) => JSON.stringify([host, sessionId]);
-const onScreen = (message) => [...viewing.values()].includes(sessionOf(message));
+const onScreen = (message) => [...viewing.values()].flat().includes(sessionOf(message));
 
 function el(tag, props = {}, ...children) {
   const node = Object.assign(document.createElement(tag), props);
@@ -215,15 +215,15 @@ function ring(waiting) {
 }
 
 // Seeing a session takes its result out of the queue. Its question only hides, until you look away.
-function look({ type, connection, host, sessionId }) {
+function look({ type, connection, host, sessionId, sessionIds = sessionId ? [sessionId] : [] }) {
   const hidden = [...cards].filter(([, { message }]) => onScreen(message));
-  if (type === 'viewing' && sessionId) viewing.set(connection, sessionOf({ host, sessionId }));
+  if (type === 'viewing') viewing.set(connection, sessionIds.map((id) => sessionOf({ host, sessionId: id })));
   else viewing.delete(connection);
   for (const [key, { message }] of cards) {
     if (message.type === 'finished' && onScreen(message)) reply(key, { type: 'dismiss' }); // seen
     else if (onScreen(message)) unnotify(sessionOf(message));
   }
-  for (const key of waits.keys()) if ([...viewing.values()].includes(key)) unnotify(key);
+  for (const key of waits.keys()) if ([...viewing.values()].flat().includes(key)) unnotify(key);
   update();
   for (const [key, { message }] of hidden) if (cards.has(key) && !onScreen(message)) announce(key);
 }
@@ -605,7 +605,7 @@ if (!MAC) setInterval(async () => { // a Mac does not tell other programs' title
   const session = [...reports.values()].filter(({ host }) => host === localHost).flatMap(({ sessions }) => sessions)
     .find(({ name }) => title.endsWith(` ${name}`) && title.length <= name.length + 3);
   const next = session && sessionOf({ host: localHost, ...session });
-  if (viewing.get('foreground') !== next) look({ type: 'viewing', connection: 'foreground', host: localHost, sessionId: session?.sessionId });
+  if (viewing.get('foreground')?.[0] !== next) look({ type: 'viewing', connection: 'foreground', host: localHost, sessionId: session?.sessionId });
   // Some agents ask by themselves only once the card lets go.
   for (const [key, { message }] of cards) if (message.held && sessionOf(message) === next) reply(key, { type: 'seen' });
 }, 1000);

@@ -36,6 +36,7 @@ const vscode = {
     onDidChangeTextEditorSelection: () => disposable,
     onDidChangeActiveTerminal: () => disposable,
     onDidOpenTerminal: () => disposable,
+    onDidChangeWindowState: () => disposable,
   },
 };
 const load = Module._load;
@@ -83,7 +84,7 @@ test('a tmux session shown elsewhere opens here only when no other window has it
 
   // Unless a terminal has it, here one in tmux without a client.
   thread('t2');
-  codex = spawn('sh', ['-c', 'sleep 60; :', 'resume', 't2'], { argv0: 'codex' });
+  codex = spawn('sh', ['-c', 'sleep 60; :', 'resume', 't2'], { argv0: 'codex', stdio: 'ignore' });
   await once(codex, 'spawn');
   fs.writeFileSync(path.join(home, 'tmux'), `#!/bin/sh\n[ $1 = list-panes ] && echo "${codex.pid} %2 @2 other"\nexit 0\n`);
   await commands['beekeeper.host.receive']({ type: 'reveal', host, sessionId: 't2' });

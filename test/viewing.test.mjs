@@ -32,10 +32,11 @@ const vscode = {
   window: {
     state: { focused: true },
     terminals: [],
-    tabGroups: { activeTabGroup, all: [], onDidChangeTabs: on('tabs'), onDidChangeTabGroups: on('groups') },
+    tabGroups: { activeTabGroup, all: [activeTabGroup], onDidChangeTabs: on('tabs'), onDidChangeTabGroups: on('groups') },
     onDidChangeTextEditorSelection: on('selection'),
     onDidChangeActiveTerminal: on('terminal'),
     onDidOpenTerminal: on('opened'),
+    onDidChangeWindowState: on('window'),
   },
 };
 const load = Module._load;
@@ -75,8 +76,9 @@ test('a session counts as on screen by where the user last was', { skip: WINDOWS
   listeners.terminal(); // the user switches to the terminal
   await reported('s1');
 
-  activeTabGroup.activeTab = { input: new TabInputWebview() }; // a preview is open above it. VS Code does not tell which has the focus
-  await reported(null);
+  activeTabGroup.activeTab = { input: new TabInputWebview() }; // a preview was open above it all along
+  await sleep(1200);
+  await reported('s1');
 
   activeTabGroup.activeTab = { input: new TabInputText() };
   listeners.selection({ kind: 2 }); // a click into a file
@@ -91,4 +93,65 @@ test('a session counts as on screen by where the user last was', { skip: WINDOWS
   listeners.terminal();
   await sleep(1200);
   await reported(null); // another program is in front
+
+  // In tmux, which tells whether the terminal has the focus once it was seen without it, here when the window lost it.
+  const flags = (value) => fs.writeFileSync(path.join(home, 'tmux'), `#!/bin/sh\n[ $1 = list-clients ] && echo "${pid} ${pid} attached${value} work"\nexit 0\n`, { mode: 0o755 });
+  process.env.PATH = `${home}${path.delimiter}${process.env.PATH}`;
+  flags('');
+  listeners.window({ focused: false });
+  await sleep(1000);
+  flags(',focused');
+  activeTabGroup.activeTab = { input: new TabInputWebview() };
+  vscode.window.state.focused = true;
+  await reported('s1'); // in spite of the preview above it
+});
+
+test('chats of Claude and Codex count as on screen in tabs, and in the side bar while nothing else is used', { skip: WINDOWS }, async () => {
+  const chats = [];
+  after(() => chats.forEach((chat) => chat.kill()));
+  const chat = (sessionId, name) => {
+    const { pid } = chats[chats.push(spawn('sleep', ['60'], { stdio: 'ignore' })) - 1];
+    fs.writeFileSync(path.join(home, '.claude', 'sessions', `${pid}.json`), JSON.stringify({ pid, sessionId, name, cwd: '/x/demo', kind: 'interactive', entrypoint: 'claude-vscode', status: 'busy', updatedAt: 1 }));
+  };
+  const prompt = (sessionId) => fs.writeFileSync(path.join(home, '.beekeeper', 'prompted', sessionId), '""');
+  const seen = async (...ids) => {
+    const last = () => sent.filter(({ type }) => type === 'viewing').at(-1).sessionIds.toSorted();
+    for (const end = Date.now() + 5000; Date.now() < end && last().join() !== ids.join(); await sleep(100));
+    assert.deepEqual(last(), ids);
+  };
+  vscode.window.activeTerminal = undefined;
+  vscode.window.state.focused = true;
+  activeTabGroup.activeTab = { input: new TabInputText() };
+  chat('c1', 'Fix the login test');
+  chat('c2', 'Refactor the parser');
+  listeners.selection({ kind: 2 });
+  await sleep(50);
+  prompt('c1'); // in the side bar
+  await seen('c1');
+  await sleep(50);
+  listeners.selection({ kind: 2 });
+  await seen(); // the side bar may show something else by now
+
+  // Two tabs side by side, while the user is in neither.
+  const claude = (label) => ({ activeTab: { label, input: Object.assign(new TabInputWebview(), { viewType: 'mainThreadWebview-claudeVSCodePanel' }) } });
+  vscode.window.tabGroups.all = [activeTabGroup, claude('Refactor the par…')];
+  await seen('c2');
+  vscode.window.tabGroups.all = [claude('Fix the login test'), claude('Refactor the parser')];
+  await seen('c1', 'c2');
+
+  // A new chat of Codex: the address of its tab never tells the thread.
+  const codex = { activeTab: { label: 'new', input: Object.assign(new TabInputCustom(), { uri: { scheme: 'openai-codex', path: '/extension/panel/new' } }) } };
+  const thread = (sessionId) => fs.writeFileSync(path.join(home, '.beekeeper', 'agents', `${sessionId}.json`), JSON.stringify({ pid: chats[0].pid, sessionId, cwd: '/x/demo', agent: 'codex', app: 'vscode', status: 'busy', updatedAt: 1 }));
+  vscode.window.tabGroups = { ...vscode.window.tabGroups, activeTabGroup: codex, all: [codex] };
+  listeners.tabs();
+  await seen();
+  await sleep(50);
+  thread('t1');
+  prompt('t1');
+  await seen('t1');
+  await sleep(50);
+  listeners.selection({ kind: 2 }); // in a file beside it
+  thread('t2');
+  await sleep(1200);
+  await seen('t1');
 });

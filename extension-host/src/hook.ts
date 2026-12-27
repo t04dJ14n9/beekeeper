@@ -2,15 +2,17 @@
 // Codex runs it with the argument `codex`, and also for SessionStart, but has no StopFailure.
 // Cursor's CLI runs it with the argument `cursor`, for its own events.
 // Whatever goes wrong, it prints nothing, and the agent asks as usual.
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import type { Question } from '../../messages';
 import * as core from './core';
 import type { Item, Session } from './core';
 
+const run = promisify(execFile);
 delete process.env.ELECTRON_RUN_AS_NODE; // set by the launcher, and not meant for the widget
 
 const APPS: Record<string, string> = { 'codex-tui': 'cli', codex_vscode: 'vscode', 'Codex Desktop': 'desktop' };
@@ -37,7 +39,7 @@ const PREVIEW = 200; // characters of the user's last prompt on a card
 const WRAPPING = /^\s*# [^]*\n## My request[^\n]*:\s*/; // what the Codex app puts before a prompt, such as selected text
 
 type Program = { id: number; program: string };
-type Update = Pick<Session, 'sessionId' | 'cwd' | 'agent'> & Partial<Pick<Session, 'name' | 'app' | 'status'>> & { prompt?: string };
+type Update = Pick<Session, 'sessionId' | 'cwd' | 'agent'> & Partial<Pick<Session, 'name' | 'app' | 'status' | 'pid'>> & { prompt?: string };
 /** What an answer file holds: the user's reply, or a sign that they are at the session itself. */
 type Answer = { type: 'answer'; answers: Record<string, string> } | { type: 'decision'; allow: boolean } | { type: 'reveal' | 'dismiss' | 'seen' };
 
@@ -107,12 +109,13 @@ async function codex(input: Input): Promise<void> {
   if (event === 'SessionEnd') return forget(sessionId);
   const log = fs.readFileSync(transcript, 'utf8');
   const { source, originator } = JSON.parse(log.slice(0, log.indexOf('\n'))).payload;
-  const app = APPS[originator];
-  if (!app || typeof source !== 'string') return; // started by another program or another agent
+  if (!APPS[originator] || typeof source !== 'string') return; // started by another program or another agent
+  const terminal = await codexInTerminal(sessionId, cwd, event === 'SessionStart' || event === 'UserPromptSubmit').catch(() => undefined);
+  const app = terminal ? 'cli' : APPS[originator]; // a terminal can go on with a thread of the others
 
   const statuses: Record<string, string> = { UserPromptSubmit: 'busy', PermissionRequest: 'busy', PreToolUse: 'busy', PostToolUse: 'busy' };
   const session = await remember({
-    sessionId, cwd, app, agent: 'codex',
+    sessionId, cwd, app, agent: 'codex', ...(terminal && { pid: terminal }),
     name: threadName(sessionId), prompt: input.prompt?.replace(WRAPPING, ''),
     status: statuses[event] ?? 'idle',
   }, event === 'SessionStart', (chain) => chain.find(({ program }) => /(^|[\\/])codex(\.exe)?$/i.test(program)));
@@ -151,6 +154,57 @@ async function codex(input: Input): Promise<void> {
     await sleep(100);
   }
   onlyOpen(); // for when the widget is back, as after a laptop has slept
+}
+
+/**
+ * Codex may run the threads of all its terminals in one process of its own, which is then the one that runs this hook. This
+ * finds the Codex in the terminal that shows the thread. `typed`: the user has just pressed Enter there.
+ */
+async function codexInTerminal(sessionId: string, cwd: string, typed: boolean): Promise<number | undefined> {
+  if (process.platform === 'win32') return undefined;
+  const { stdout } = await run('ps', ['-eo', 'pid=,ppid=,tty=,args='], { maxBuffer: 1 << 24 });
+  const all = [...stdout.matchAll(/^ *(\d+) +(\d+) +(\S+) +(.*)$/gm)].map(([, pid, parent, tty, args]) => ({ pid: Number(pid), parent: Number(parent), tty, args }));
+  const table = new Map(all.map(({ pid, parent }) => [pid, { parent, program: '' }]));
+  const servers = all.filter(({ args }) => / app-server .*--managed-daemon/.test(args)).map(({ pid }) => pid);
+  const server = core.climb(process.ppid, table).find((pid) => servers.includes(pid));
+  if (!server) return undefined;
+
+  const terminals = all.filter(({ tty, args }) => !tty.startsWith('?') && /^(\S*\/)?codex(?! exec )( |$)/.test(args));
+  const known = core.readJson<Session>(path.join(core.AGENTS, `${path.basename(sessionId)}.json`))?.pid;
+  const others = core.list(core.AGENTS).filter((name) => name.endsWith('.json') && name !== `${path.basename(sessionId)}.json`)
+    .map((name) => ({ file: path.join(core.AGENTS, name), session: core.readJson<Session>(path.join(core.AGENTS, name)) }));
+  const isLast = ({ pid }: { pid: number }) => pid === known;
+  const isResumed = ({ args }: { args: string }) => args.includes(sessionId);
+  const isFree = ({ pid }: { pid: number }) => !others.some(({ session }) => session?.pid === pid);
+  if (!typed) return (terminals.find(isLast) ?? terminals.find((t) => isResumed(t) && isFree(t)))?.pid;
+
+  // Linux changes this time only once in each 8 seconds of the clock, so several may seem used just now.
+  const readAt = ({ tty }: { tty: string }) => fs.statSync(path.join('/dev', tty), { throwIfNoEntry: false })?.atimeMs ?? 0;
+  const since = Math.floor((Date.now() - 2000) / 8000) * 8000;
+  let used = terminals.filter((t) => readAt(t) >= since).sort((a, b) => readAt(b) - readAt(a));
+  if (!used.length) return terminals.find(isLast)?.pid; // the prompt had waited for its turn
+  if (used.length > 1) {
+    const folders = new Map(await Promise.all(used.map(async ({ pid }) => [pid, await folderOf(pid).catch(() => undefined)] as const)));
+    const hidden = await hiddenPanes();
+    const hints = [(t: { pid: number }) => !core.climb(t.pid, table).some((pid) => hidden.includes(pid)), isLast, isResumed, (t: { pid: number }) => folders.get(t.pid) === cwd, isFree];
+    for (const hint of hints) if (used.some(hint)) used = used.filter(hint);
+  }
+  const [{ pid }] = used;
+  // It may have shown another thread before, which may still be at work.
+  for (const { file, session } of others) if (session?.pid === pid) core.writeAtomically(file, { ...session, pid: server });
+  return pid;
+}
+
+/** The processes of the tmux panes that no terminal can have typed into. */
+async function hiddenPanes(): Promise<number[]> {
+  const { stdout } = await run('tmux', ['list-panes', '-a', '-F', '#{pane_pid} #{&&:#{session_attached},#{&&:#{window_active},#{pane_active}}}']).catch(() => ({ stdout: '' }));
+  return stdout.split('\n').filter((line) => line.endsWith(' 0')).map((line) => parseInt(line, 10));
+}
+
+async function folderOf(pid: number): Promise<string | undefined> {
+  if (process.platform === 'linux') return fs.readlinkSync(`/proc/${pid}/cwd`);
+  const { stdout } = await run('lsof', ['-a', '-d', 'cwd', '-p', String(pid), '-Fn']);
+  return stdout.match(/^n(.*)$/m)?.[1];
 }
 
 /** `request_user_input` has a `question` with labelled options, `request_user_input_async` a `title` with plain ones. */
@@ -196,7 +250,7 @@ async function remember({ prompt, ...now }: Update, started: boolean, findProces
   const { sessionId } = now;
   const file = path.join(core.AGENTS, `${path.basename(sessionId)}.json`);
   const old = core.readJson<Session>(file);
-  let pid = !started && old && core.alive(old.pid) ? old.pid : undefined;
+  let pid = now.pid ?? (!started && old && core.alive(old.pid) ? old.pid : undefined);
   if (!pid) {
     const table = await core.processes();
     pid = findProcess(core.climb(process.ppid, table).map((id) => ({ id, program: table.get(id)?.program ?? '' })))?.id;

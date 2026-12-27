@@ -47,7 +47,7 @@ export type HostMessage =
   | { type: 'open'; host: string; ids: string[] }
   | { type: 'withdraw'; host: string; id: string }
   | { type: 'sessions'; host: string; sessions: SessionReport[] }
-  | { type: 'viewing'; host: string; sessionId: string | null }
+  | { type: 'viewing'; host: string; sessionId: string | null; sessionIds?: string[] } // all of them, the first one also alone, for a widget before 0.15.8
   | { type: 'alive' } // now and then, to find out whether the widget can still be reached
   | { type: 'not here'; host: string; sessionId: string }; // in reply to `reveal`: this window does not show that session
 

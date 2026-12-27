@@ -12,12 +12,13 @@ import { addAllHooks, hookFiles, writeScripts } from './install';
 const run = promisify(execFile);
 const parents = new Map<number, Promise<number[]>>(); // process -> itself and its parents, which never change
 const ttys = new Map<number, Promise<string>>(); // shell -> the device of its terminal, which never changes either
+const newChats = new WeakMap<vscode.Tab, string>(); // tab of Codex that was opened without a thread -> the one started in it. Its address never tells
 const tellFocus = new Set<number>(); // tmux clients seen without the focus. The others may always claim to have it
 
 let reporter: core.Reporter;
 let editorUsedAt = 0;
 let terminalUsedAt = 0;
-let viewing: string | null | undefined; // session id last reported, or null
+let viewing: string | undefined; // session ids last reported
 
 export function activate(context: vscode.ExtensionContext): void {
   reporter = new core.Reporter(async (message) => {
@@ -50,6 +51,8 @@ export function activate(context: vscode.ExtensionContext): void {
     tabGroups.onDidChangeTabGroups(inTabs),
     vscode.window.onDidChangeActiveTerminal(() => (terminalUsedAt = Date.now())),
     vscode.window.onDidOpenTerminal(() => (terminalUsedAt = Date.now())),
+    // No terminal of this window has the focus now, so this is when tmux clients show that they can tell.
+    vscode.window.onDidChangeWindowState(({ focused }) => focused || setTimeout(tmuxClients, 500)),
   );
 }
 
@@ -59,19 +62,18 @@ export function deactivate(): void {
 
 async function update(): Promise<void> {
   await reporter.tick();
-  const onScreen = await sessionOnScreen();
-  await letCodexAsk(onScreen?.sessionId ?? null);
-  const now = onScreen?.sure ? onScreen.sessionId : null;
-  if (now) core.removeFinished(now);
+  const onScreen = await sessionsOnScreen();
+  await letCodexAsk(onScreen);
+  for (const id of onScreen) core.removeFinished(id);
+  const now = onScreen.join();
   if (now === viewing) return;
-  if (await reporter.send({ type: 'viewing', host: core.HOST, sessionId: now })) viewing = now;
+  if (await reporter.send({ type: 'viewing', host: core.HOST, sessionId: onScreen[0] ?? null, sessionIds: onScreen })) viewing = now;
 }
 
 /** The Codex panel may show any of its threads, so being in its window is enough to stop holding their prompts. */
-async function letCodexAsk(onScreen: string | null): Promise<void> {
+async function letCodexAsk(onScreen: string[]): Promise<void> {
   if (!vscode.window.state.focused) return;
-  const here = [onScreen];
-  for (const s of core.readSessions()) if (s.app === 'vscode' && (await parentsOf(s.pid)).includes(process.pid)) here.push(s.sessionId);
+  const here = [...onScreen, ...(await chatsHere(core.readSessions())).filter((s) => s.app === 'vscode').map((s) => s.sessionId)];
   core.letCodexAsk((item) => here.includes(item.sessionId));
 }
 
@@ -84,36 +86,55 @@ function receive(message: ToHost): Promise<unknown> | undefined {
   }
 }
 
-/** The session the user is looking at in this window. If not sure, its cards still show: an extra card beats a missed one. */
-async function sessionOnScreen(): Promise<{ sessionId: string; sure: boolean } | undefined> {
-  if (!vscode.window.state.focused) return undefined;
+/** The sessions in the panels and tabs that Claude and Codex have in this window, the one prompted last first. */
+async function chatsHere(sessions: Session[]): Promise<Session[]> {
+  const chats: Session[] = [];
+  for (const s of sessions) if ((s.entrypoint === 'claude-vscode' || s.app === 'vscode') && (await parentsOf(s.pid)).includes(process.pid)) chats.push(s);
+  return chats.sort((a, b) => core.promptedAt(b.sessionId) - core.promptedAt(a.sessionId));
+}
+
+/** The sessions that the user can see in this window, as far as VS Code tells. */
+async function sessionsOnScreen(): Promise<string[]> {
+  if (!vscode.window.state.focused) return [];
   const sessions = core.readSessions();
+  const chats = await chatsHere(sessions);
+  const { all, activeTabGroup } = vscode.window.tabGroups;
+  const found = new Set<string | undefined>();
 
-  const tab = vscode.window.tabGroups.activeTabGroup.activeTab;
-  const input = tab?.input;
-  if (input instanceof vscode.TabInputWebview && /claude/i.test(input.viewType)) {
-    const chats: Session[] = [];
-    for (const s of sessions) if (s.entrypoint === 'claude-vscode' && (await parentsOf(s.pid)).includes(process.pid)) chats.push(s);
-    return chats.length === 1 ? { sessionId: chats[0].sessionId, sure: true } : undefined;
-  }
-
-  if (input instanceof vscode.TabInputCustom && input.uri.scheme === 'openai-codex') {
-    const thread = sessions.find((s) => input.uri.path === `/local/${s.sessionId}`);
-    return thread && { sessionId: thread.sessionId, sure: true };
+  // Editors side by side show a tab each.
+  for (const { activeTab } of all) {
+    const input = activeTab?.input;
+    if (input instanceof vscode.TabInputWebview && /claude/i.test(input.viewType)) {
+      const claude = chats.filter((s) => s.entrypoint);
+      const title = activeTab!.label.replace(/(…|\.\.\.)$/, '');
+      found.add((claude.find(({ name }) => title && name?.startsWith(title)) ?? claude[0])?.sessionId);
+    }
+    if (input instanceof vscode.TabInputCustom && input.uri.scheme === 'openai-codex') {
+      found.add(sessions.find((s) => input.uri.path === `/local/${s.sessionId}`)?.sessionId ?? newChats.get(activeTab!));
+    }
   }
 
   const terminal = vscode.window.activeTerminal;
-  if (!terminal) return undefined;
-  const { session, client, shell } = await sessionIn(terminal, sessions);
-  if (!session) return undefined;
-  if (client && tellFocus.has(client.pid)) return client.focused ? { sessionId: session.sessionId, sure: true } : undefined;
-  // VS Code keeps a terminal "active" while the user types in a file. Prompting the session proves otherwise.
-  const usedAt = Math.max(terminalUsedAt, core.promptedAt(session.sessionId));
-  if (input instanceof vscode.TabInputTerminal) return { sessionId: session.sessionId, sure: true };
-  // So does input that came later, with a second to spare: the click that leaves a terminal is input to it too.
-  if (usedAt < editorUsedAt && (await inputAt(shell!)) < editorUsedAt + 1000) return undefined;
-  // A click into a file moves its cursor. One into any other tab that is open already, such as a preview, goes unnoticed.
-  return { sessionId: session.sessionId, sure: !tab || input instanceof vscode.TabInputText || input instanceof vscode.TabInputTextDiff };
+  const { session, client, shell } = terminal ? await sessionIn(terminal, sessions) : {};
+  const input = shell ? await inputAt(shell) : 0;
+  if (session) {
+    // VS Code keeps a terminal "active" while the user types in a file. Prompting the session proves otherwise.
+    const usedAt = Math.max(terminalUsedAt, core.promptedAt(session.sessionId));
+    // So does input that came later, with a second to spare: the click that leaves a terminal is input to it too.
+    const used = usedAt >= editorUsedAt || input >= editorUsedAt + 1000 || activeTabGroup.activeTab?.input instanceof vscode.TabInputTerminal;
+    if (client && tellFocus.has(client.pid) ? client.focused : used) found.add(session.sessionId);
+  }
+
+  // VS Code does not tell what the side bar shows, but the user has just prompted this one and gone nowhere else.
+  const [chat] = chats;
+  if (chat && core.promptedAt(chat.sessionId) > Math.max(editorUsedAt, terminalUsedAt, input)) {
+    found.add(chat.sessionId);
+    const { activeTab } = activeTabGroup;
+    const isNew = activeTab?.input instanceof vscode.TabInputCustom && activeTab.input.uri.scheme === 'openai-codex' && !activeTab.input.uri.path.startsWith('/local/');
+    if (isNew && chat.app === 'vscode' && !newChats.has(activeTab)) newChats.set(activeTab, chat.sessionId);
+  }
+  found.delete(undefined);
+  return [...found] as string[];
 }
 
 /** VS Code never answers for a restored terminal whose process is gone. */
@@ -241,7 +262,8 @@ async function codexIn(sessionId: string): Promise<number | undefined> {
   if (process.platform === 'win32') return undefined;
   const { stdout } = await run('ps', ['-eo', 'pid=,args='], { maxBuffer: 1 << 24 });
   const line = stdout.split('\n').find((l) => /^\s*\d+ (\S*\/)?codex /.test(l) && l.includes(sessionId));
-  return line ? parseInt(line, 10) : undefined;
+  const pid = line ? parseInt(line, 10) : undefined;
+  return core.readSessions().some((s) => s.pid === pid && s.sessionId !== sessionId) ? undefined : pid; // it shows another one by now
 }
 
 /** Lets only one window act on a click. */

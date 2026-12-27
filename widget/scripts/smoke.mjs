@@ -64,6 +64,13 @@ try {
   window.write({ type: 'clicked', ...from, id: '3' });
   await until('open the session of a settled request', () => window.has('reveal'), 5);
   if (other.got.some(({ type }) => type === 'notify')) throw new Error('the widget notified in the wrong window');
+  // A window can show several sessions, and none of them notifies.
+  window.write({ type: 'viewing', host: 'smoke', sessionId: '4h', sessionIds: ['4h', '6h'] });
+  for (const sessionId of ['6h', 'untold']) window.write({ type: 'finished', ...from, sessionId, id: sessionId, text: 'Done' });
+  await until('notify of the one out of sight', () => window.has('notify', 'untold'), 5);
+  if (window.has('notify', '6h')) throw new Error('the widget notified of a session on screen');
+  window.write({ type: 'withdraw', host: 'smoke', id: 'untold' });
+  window.write({ type: 'viewing', host: 'smoke', sessionId: null, sessionIds: [] });
   // No window has it: one is asked to open it from tmux, and then the user is told.
   for (const w of [window, other]) w.write({ type: 'sessions', host: 'smoke', sessions: [aged('s', 'busy', 1)] });
   window.write({ type: 'clicked', ...from, id: '3' });

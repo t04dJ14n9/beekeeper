@@ -424,6 +424,71 @@ test('the card of a finished Codex session shows the request without what its ap
   assert.deepEqual(home.items().map((card) => [card.prompt, card.text]), [['Go on', 'Interrupted.']]);
 });
 
+test('a thread of the shared process of Codex belongs to the terminal that shows it', { skip: WINDOWS, timeout: 60_000 }, async () => {
+  const home = new Home().ready();
+  const transcript = home.file('transcript.jsonl');
+  home.write(transcript, `${JSON.stringify({ payload: { source: 'vscode', originator: 'codex_vscode' } })}\n`);
+  let cwd = home.path;
+  const as = '/opt/codex app-server --listen unix:// --managed-daemon';
+  const send = (session_id, event) => home.hook({ session_id, cwd, hook_event_name: event, transcript_path: transcript, prompt: 'Go on' }, { as, argument: 'codex' }).done;
+  const session = (id) => JSON.parse(fs.readFileSync(path.join(home.base, 'agents', `${id}.json`), 'utf8'));
+
+  /** A Codex in a terminal of its own, not used for a while. */
+  const terminal = async (name, folder = cwd) => {
+    home.write(home.file('codex.sh'), 'echo $$ $(tty); exec -a "$1" cat\n');
+    const inside = `bash ${home.file('codex.sh')} '${name}'`;
+    const command = process.platform === 'darwin' ? `script -q /dev/null ${inside}` : `script -qc "${inside}" /dev/null`;
+    const child = start('sh', ['-c', `cat | ${command}`], { cwd: folder, stdio: ['pipe', 'pipe', 'inherit'] });
+    const [pid, tty] = (await new Promise((resolve) => child.stdout.setEncoding('utf8').once('data', resolve))).trim().split(' ');
+    after(() => child.stdin.end());
+    const rest = () => fs.utimesSync(tty, new Date(Date.now() - 60_000), new Date());
+    await sleep(300);
+    rest();
+    return { pid: Number(pid), rest, type: () => fs.utimesSync(tty, new Date(), new Date()), press: async () => (child.stdin.write('\n'), sleep(300)) };
+  };
+  const one = await terminal('codex');
+  const two = await terminal('codex');
+  const elsewhere = await terminal('codex', root);
+
+  await one.press();
+  elsewhere.type(); // in another folder
+  await send('t1', 'UserPromptSubmit');
+  assert.deepEqual([session('t1').pid, session('t1').app], [one.pid, 'cli']);
+  for (const t of [one, elsewhere]) t.rest();
+  await two.press(); // the user is in the other one when it ends
+  await send('t1', 'Stop');
+  assert.equal(session('t1').pid, one.pid);
+
+  two.rest();
+  await one.press(); // a new thread in the same terminal
+  await send('t2', 'UserPromptSubmit');
+  assert.equal(session('t2').pid, one.pid);
+  assert.notEqual(session('t1').pid, one.pid);
+  await send('t1', 'Stop'); // it went on out of sight
+  assert.notEqual(session('t1').pid, one.pid);
+
+  // tmux knows that only one of them can have been typed into, here the one that shows a thread already.
+  fs.mkdirSync(home.file('bin'));
+  fs.writeFileSync(home.file('bin', 'tmux'), `#!/bin/sh\necho "${one.pid} 1"\necho "${two.pid} 0"\n`, { mode: 0o755 });
+  const { PATH } = home.env;
+  home.env.PATH = `${home.file('bin')}${path.delimiter}${PATH}`;
+  two.type();
+  await send('t3', 'UserPromptSubmit');
+  assert.equal(session('t3').pid, one.pid);
+  home.env.PATH = PATH;
+  await send('t5', 'UserPromptSubmit'); // from either, so most likely from the one without a thread
+  assert.equal(session('t5').pid, two.pid);
+  one.rest();
+  home.write(home.file('.beekeeper', 'agents', 't5.json'), { ...session('t5'), pid: 1 });
+  cwd = '/x'; // Codex tells the folder it works in, which can change
+  await send('t5', 'UserPromptSubmit');
+  assert.equal(session('t5').pid, two.pid);
+
+  const resumed = await terminal('codex resume t4', home.path);
+  await send('t4', 'Stop'); // it was at work before these hooks were there
+  assert.equal(session('t4').pid, resumed.pid);
+});
+
 test('a question of Codex has a card until it is answered', { skip: WINDOWS }, async () => {
   const home = new Home().ready();
   const transcript = home.file('transcript.jsonl');
