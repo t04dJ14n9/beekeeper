@@ -7,7 +7,9 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import * as vscode from 'vscode';
 
-import type { FromWidget, ToHost, ToWidget } from '../../messages';
+import type { FromWidget, ListedSession, ToHost, ToWidget } from '../../messages';
+
+interface SessionItem extends vscode.QuickPickItem { session?: ListedSession } // none: a heading
 
 interface HostHalf { activate(context: vscode.ExtensionContext): void; deactivate(): void }
 
@@ -21,6 +23,9 @@ const NEW_LINE = '\u3000'.repeat(40); // VS Code drops line breaks, but these wi
 const notifications = new Map<string, () => void>(); // session -> closes its notification in this window
 
 let version: string;
+let statusBar: vscode.StatusBarItem;
+let sessions: ListedSession[] = []; // of all windows and computers, from the widget
+let picker: vscode.QuickPick<SessionItem> | undefined; // while it is open
 let hostName: string | undefined; // of the computer this window's agents run on
 let widgetPath: string;
 let hostPackage: string;
@@ -41,7 +46,14 @@ export function activate(context: vscode.ExtensionContext): void {
   version = context.extension.packageJSON.version;
   hostPackage = context.asAbsolutePath('bin/beekeeper-host.vsix');
   widgetPath = context.asAbsolutePath(MAC ? 'bin/Beekeeper.app/Contents/MacOS/agent-notifier-widget' : 'bin/agent-notifier-widget.exe');
+  statusBar = vscode.window.createStatusBarItem('beekeeper.sessions', vscode.StatusBarAlignment.Left);
+  statusBar.name = 'Beekeeper: Agent Sessions'; // in the menu that hides it
+  statusBar.command = 'beekeeper.sessions';
+  showSessions([]);
+  statusBar.show();
   context.subscriptions.push(
+    statusBar,
+    vscode.commands.registerCommand('beekeeper.sessions', pickSession),
     // Called by the host extension. False means the widget did not get the message.
     vscode.commands.registerCommand('beekeeper.send', async (message: ToWidget) => {
       if ('host' in message) hostName = message.host;
@@ -234,6 +246,7 @@ async function open(): Promise<boolean> {
   attempt.on('close', () => {
     socket = undefined;
     for (const close of [...notifications.values()]) close(); // the next widget sends them again
+    showSessions([]);
     receive({ type: 'closed' });
     // The widget crashed or was replaced. After Quit, stay disconnected.
     if (!stopped) setTimeout(connected, 1000);
@@ -250,13 +263,70 @@ function isOlder(running: string): boolean {
   return running !== version && running.localeCompare(version, 'en', { numeric: true }) < 0;
 }
 
+const HEADINGS = { waiting: 'Needs you', finished: 'Finished', busy: 'Working', idle: 'Idle' };
+const ICONS = { waiting: 'bell-dot', finished: 'pass', busy: 'sync', idle: 'circle-outline' };
+
+function showSessions(list: ListedSession[]): void {
+  sessions = list;
+  const count = (status: ListedSession['status']) => list.filter((session) => session.status === status).length;
+  const news = count('waiting') + count('finished');
+  statusBar.text = `$(${count('waiting') ? 'bell-dot' : 'hubot'}) ${news ? `${news}/` : ''}${list.length}`;
+  statusBar.tooltip = `Agent sessions: ${list.length}. ${count('waiting')} need you, ${count('finished')} finished, ${count('busy')} working.`;
+  statusBar.accessibilityInformation = { label: statusBar.tooltip };
+  if (picker) fill(picker);
+}
+
+/** Opens the list of sessions. It stays up to date while it is open. */
+async function pickSession(): Promise<void> {
+  stopped = false;
+  picker = vscode.window.createQuickPick<SessionItem>();
+  const mine = picker;
+  mine.placeholder = 'Go to an agent session';
+  mine.matchOnDescription = true;
+  mine.keepScrollPosition = true;
+  mine.buttons = [{ iconPath: new vscode.ThemeIcon('comment-discussion'), tooltip: 'Show Requests and Results' }];
+  mine.onDidTriggerButton(() => {
+    mine.hide();
+    vscode.commands.executeCommand('beekeeper.start');
+  });
+  mine.onDidAccept(() => {
+    const session = mine.selectedItems[0]?.session;
+    mine.hide();
+    if (session) write({ type: 'clicked', host: session.host, sessionId: session.sessionId, title: session.title });
+  });
+  mine.onDidHide(() => {
+    if (picker === mine) picker = undefined;
+    mine.dispose();
+  });
+  fill(mine);
+  mine.show();
+  mine.busy = true;
+  await connected();
+  mine.busy = false;
+}
+
+function fill(quickPick: vscode.QuickPick<SessionItem>): void {
+  const active = quickPick.activeItems[0]?.session;
+  const items: SessionItem[] = [];
+  let heading: string | undefined;
+  for (const session of sessions) {
+    if (heading !== HEADINGS[session.status]) items.push({ label: (heading = HEADINGS[session.status]), kind: vscode.QuickPickItemKind.Separator });
+    items.push({ label: `$(${ICONS[session.status]}) ${withoutIcons(session.title)}`, description: withoutIcons(session.from), session });
+  }
+  quickPick.items = items.length ? items : [{ label: 'No sessions running' }];
+  const same = items.find(({ session }) => active && session?.host === active.host && session.sessionId === active.sessionId);
+  if (same) quickPick.activeItems = [same];
+}
+
+/** VS Code would take $(text) for an icon and leave it out. */
+const withoutIcons = (text: string) => text.replaceAll('$(', '$\u200b(');
+
 /** Shows news of a session in this window. Of all notifications, VS Code closes only that of a progress for us, so it is one. */
 function notify({ host, id, sessionId, title, subtitle, body, stays }: Extract<FromWidget, { type: 'notify' }>): void {
   const key = JSON.stringify([host, sessionId]);
   notifications.get(key)?.(); // only the latest of each session
   // VS Code would make a link of [text](command:...), which an agent can write too, and run the command on a click.
-  // It would also take $(text) for an icon and leave it out.
-  const text = `${title} (${subtitle})${NEW_LINE}${body}`.replaceAll('](', '] (').replaceAll('$(', '$\u200b(');
+  const text = withoutIcons(`${title} (${subtitle})${NEW_LINE}${body}`.replaceAll('](', '] ('));
   // Undocumented: a text here names the button, which is Cancel otherwise.
   const options = { location: vscode.ProgressLocation.Notification, title: text, cancellable: 'Open' as unknown as boolean };
   vscode.window.withProgress(options, (progress, token) => new Promise<void>((resolve) => {
@@ -285,6 +355,7 @@ function receive(message: FromWidget | ToHost): void {
   }
   if (message.type === 'not raised') return raiseSlowly();
   if (message.type === 'notify') return notify(message);
+  if (message.type === 'list') return showSessions(message.sessions);
   if (message.type === 'unnotify') return notifications.get(JSON.stringify([message.host, message.sessionId]))?.();
   if (message.type === 'quit') stopped = true;
   if ('host' in message && message.host !== hostName) return; // not the business of this window's host

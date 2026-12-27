@@ -52,6 +52,7 @@ graph LR
 {"type":"quit"}                                   // the user chose Quit: don't start the widget again
 {"type":"notify","host":"…","id":"…","sessionId":"…","title":"…","subtitle":"…","body":"…","stays":true}  // to one window: show it there, in place of the last one of that session
 {"type":"unnotify","host":"…","sessionId":"…"}    // close it
+{"type":"list","sessions":[{"host":"…","sessionId":"…","title":"…","from":"…","status":"waiting"}]}  // for the status bar
 
 {"type":"alive"}                                  // every 4 s without other news: proves that the widget can be reached
 {"type":"not here","host":"…","sessionId":"…"}    // in reply to reveal: this window does not show that session
@@ -100,6 +101,13 @@ A request comes as a notification, and highlighted in the list. A click on the n
   - VS Code makes a link of `[text](command:…)` in it, and runs the command on a click. An agent can write that too, so the extension breaks such links up. It also leaves out `$(text)`, as an icon, unless something is between the two characters.
 - **Mac:** see [below](#mac).
 - **Windows:** the widget has no installer package, so it enters a name for its notifications under `HKCU\Software\Classes\AppUserModelId`, with the COM class that Windows calls on a click, as Microsoft's [toolkit](https://github.com/CommunityToolkit/WindowsCommunityToolkit) does. That works from the notification centre too, where the event of the notification itself may not.
+
+### Status bar
+
+Every VS Code window has an item in the status bar with the numbers of the menu bar icon. A click opens VS Code's own picker with every session once, under the headings Needs you, Finished, Working and Idle. The widget sends each window the whole list whenever it changes, since a window by itself knows only the sessions of its own host. Picking one does the same as Open on a notification.
+
+- Remote sessions come from the host half in a VS Code window. A host without an open window is not in the list.
+- Codex and Cursor keep no list of running sessions, so theirs appear with the first hook that runs.
 
 ### Size
 

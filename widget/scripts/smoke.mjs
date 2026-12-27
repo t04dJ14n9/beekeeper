@@ -52,6 +52,9 @@ try {
     { type: 'show' },
   ]) window.write(message);
   await until('notify of every card', () => ['1', '2', '3'].every((id) => window.has('notify', id)), 5);
+  // One entry for the session, whatever it has, in every window.
+  const listed = ({ got }) => got.filter(({ type }) => type === 'list').at(-1)?.sessions.map(({ sessionId, status }) => `${sessionId} ${status}`).join();
+  await until('list the session once', () => [window, other].every((w) => listed(w) === 's waiting'), 5);
   window.write({ type: 'clicked', ...from, id: '2' });
   await until('open the session of a request', () => window.has('reveal', '2'), 5);
   window.write({ type: 'withdraw', host: 'smoke', id: '3' });

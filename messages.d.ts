@@ -56,6 +56,15 @@ export type ToWidget =
   | { type: 'clicked'; host: string; id?: string; sessionId: string; title: string } // Open, on the notification of a `notify`
   | { type: 'hold'; hold: boolean };
 
+/** A session as VS Code lists it. */
+export interface ListedSession {
+  host: string;
+  sessionId: string;
+  title: string;
+  from: string; // agent, project and host
+  status: 'waiting' | 'finished' | 'busy' | 'idle';
+}
+
 /** What the user did on a card or in the list. */
 export type Reply =
   | { type: 'answer'; host: string; id: string; answers: Record<string, string> }
@@ -70,6 +79,7 @@ export type FromWidget =
   | { type: 'window'; handle: number }
   | { type: 'notify'; host: string; id?: string; sessionId: string; title: string; subtitle: string; body: string; stays: boolean } // to one window only. No id: a session without a card
   | { type: 'unnotify'; host: string; sessionId: string }
+  | { type: 'list'; sessions: ListedSession[] } // every session, whenever something changes
   | { type: 'not raised' };
 
 /** What reaches the host half. The local extension adds the last two itself. */

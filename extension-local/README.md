@@ -9,8 +9,8 @@
 ## Features
 
 - **Notified in VS Code.** A session that finishes, stops or asks for something shows as a VS Code notification. Click **Open** to go to its terminal, tmux pane or chat, in whichever window it is. Each session shows only its latest news.
-- **One list for all.** **Beekeeper: Show Sessions** lists every session on every connected machine, those that need you first.
-- **Answers in place.** Allow, deny or pick an option in the list, without leaving what you are doing.
+- **Every session in the status bar.** `2/5` there means that two of five have something for you. Click it to see them all, those that need you first, and pick one to go to it: Claude Code and Codex in terminals or their extensions, and Cursor CLI, on this computer and on every SSH host with an open VS Code window.
+- **Answers in place.** **Beekeeper: Show Sessions** opens a small window where you allow, deny or pick an option, without leaving what you are doing.
 - **Quiet.** No icon, no sound, and the list never opens by itself.
 
 Beekeeper tries not to notify you of a session you are already looking at. This is best effort: VS Code does not always tell what is on screen, so now and then you get one anyway. In tmux, `set -s focus-events on` in `~/.tmux.conf` helps. Attach again after you add it.

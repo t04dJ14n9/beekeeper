@@ -16,13 +16,22 @@ const data = path.join(process.platform === 'darwin' ? path.join(home, 'Library'
 
 const settings = { foldAfterSeconds: 10, sound: false, showIcon: true, notifications: 'vscode' };
 const shown = [];
+const commands = {};
 const disposable = { dispose() {} };
+const statusBar = { ...disposable, show() {} };
+let picker;
 const vscode = {
+  StatusBarAlignment: { Left: 1 }, QuickPickItemKind: { Separator: -1 }, ThemeIcon: class {},
   env: {}, ProgressLocation: { Notification: 15 },
   extensions: { getExtension: () => ({}) }, // so that the host half does not start here
-  commands: { registerCommand: () => disposable, executeCommand: async () => {} },
+  commands: { registerCommand: (name, run) => ((commands[name] = run), disposable), executeCommand: async () => {} },
   workspace: { onDidChangeConfiguration: () => disposable, getConfiguration: () => settings },
   window: {
+    createStatusBarItem: () => statusBar,
+    createQuickPick: () => (picker = {
+      ...disposable, activeItems: [], show() {}, onDidTriggerButton() {},
+      onDidAccept(listener) { this.accept = listener; }, onDidHide(listener) { this.hide = listener; },
+    }),
     state: { focused: true },
     onDidChangeWindowState: () => disposable,
     withProgress: (options, task) => {
@@ -76,4 +85,19 @@ test('a request shows in VS Code without links that run commands, one for each s
   assert.deepEqual(await next('clicked'), { type: 'clicked', ...from, id: '2' });
   send({ type: 'unnotify', host: 'elsewhere', sessionId: 'other' });
   await until(() => shown.every(({ open }) => !open));
+
+  // The status bar, and the list that it opens.
+  const session = (sessionId, status) => ({ host: 'elsewhere', sessionId, title: `Session ${sessionId}`, from: 'demo · elsewhere', status });
+  send({ type: 'list', sessions: [session('1', 'waiting'), session('2', 'busy'), session('3', 'busy')] });
+  await until(() => statusBar.text === '$(bell-dot) 1/3');
+  commands['beekeeper.sessions']();
+  const labels = () => picker.items.map(({ label }) => label);
+  assert.deepEqual(labels(), ['Needs you', '$(bell-dot) Session 1', 'Working', '$(sync) Session 2', '$(sync) Session 3']);
+  picker.activeItems = [picker.items[4]];
+  send({ type: 'list', sessions: [session('3', 'idle')] }); // while it is open
+  await until(() => statusBar.text === '$(hubot) 1');
+  assert.deepEqual([labels(), picker.activeItems[0].session.sessionId], [['Idle', '$(circle-outline) Session 3'], '3']);
+  picker.selectedItems = picker.activeItems;
+  picker.accept();
+  assert.deepEqual(await next('clicked'), { type: 'clicked', host: 'elsewhere', sessionId: '3', title: 'Session 3' });
 });

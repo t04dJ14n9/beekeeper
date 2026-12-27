@@ -34,6 +34,7 @@ let timer;
 let movedAt = 0;
 let layout;
 let tray; // what the icon last showed
+let listed; // what the VS Code windows last got
 let place; // of the window, from the left
 let wanted; // the session the user is opening, and who does not have it
 let hidden = true; // the whole window
@@ -57,6 +58,7 @@ function receive(message) {
     for (const name of Object.keys(config)) config[name] = message[name] ?? config[name];
     localStorage.config = JSON.stringify(config);
     if (message.notifications) windows.add(message.connection); // older extensions can't show any
+    listed = undefined; // a new window has no list yet
     if (configured && wasSilent) ring(true); // lets the user hear what they just turned on
     configured = true;
     startCountdown();
@@ -444,7 +446,24 @@ function update() {
     tray = next;
     invoke('set_tray', { ...(MAC ? menuBarIcon(waiting > 0) : trayIcon(carded.size, waiting > 0)), title, tooltip, visible: config.showIcon });
   }
+  tellWindows(all, queue);
   return placed;
+}
+
+/** Sends every VS Code window the sessions for its status bar: those with a request first, then finished, busy and idle ones. */
+function tellWindows(all, queue) {
+  const sessions = new Map([...all].map(([key, s]) => [key, { host: s.host, sessionId: s.sessionId, title: s.name, from: from(s), status: ['waiting', 'busy'].includes(s.status) ? s.status : 'idle' }]));
+  for (const { message } of queue) {
+    const { host, sessionId, title } = message;
+    if (message.type === 'finished' && sessions.get(sessionOf(message))?.status === 'waiting') continue; // a request counts for more
+    sessions.set(sessionOf(message), { host, sessionId, title, from: from(message), status: message.type === 'finished' ? 'finished' : 'waiting' });
+  }
+  const order = ['waiting', 'finished', 'busy', 'idle'];
+  const sorted = [...sessions.values()].sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status) || a.title.localeCompare(b.title));
+  const text = JSON.stringify(sorted);
+  if (text === listed) return;
+  listed = text;
+  invoke('send', { message: { type: 'list', sessions: sorted } });
 }
 
 // Does by hand what the browser does elsewhere: a Mac tells a page about the pointer only while its window has the focus.
