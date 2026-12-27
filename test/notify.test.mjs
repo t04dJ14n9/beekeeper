@@ -78,13 +78,20 @@ test('a request shows in VS Code without links that run commands, one for each s
   send({ ...news, sessionId: 'other', body: 'Another session' });
   send({ ...news, id: '2', body: 'Later' });
   await until(() => shown.length === 3);
-  assert.equal(shown[0].title.replace(/\u3000+/, '\n'), 'Fix it (demo · elsewhere)\nAllow Bash? echo [this] (command:evil) $\u200b(date)');
+  const texts = shown[0].title.split(/\u3000+/);
+  assert.deepEqual(texts.slice(0, 2), ['Fix it (demo · elsewhere)', 'Allow Bash? echo [this] (command:evil) $\u200b(date)']);
+  assert.match(texts[2], /^\[Dismiss\]\(command:beekeeper\.dismiss\?[^()\s]+ "Close this notification"\)$/);
   await until(() => !shown[0].open); // a session has only its latest
   assert.deepEqual(shown.map(({ open, cancellable }) => [open, cancellable]), [[false, 'Open'], [true, 'Open'], [true, 'Open']]);
   shown[2].click();
   assert.deepEqual(await next('clicked'), { type: 'clicked', ...from, id: '2' });
   send({ type: 'unnotify', host: 'elsewhere', sessionId: 'other' });
   await until(() => shown.every(({ open }) => !open));
+  send({ ...news, host: 'PC (WSL)', body: 'To dismiss' });
+  await until(() => shown.length === 4);
+  const [, name, args] = shown[3].title.match(/\(command:([\w.]+)\?(\S+) "/);
+  commands[name](...JSON.parse(decodeURIComponent(args)));
+  await until(() => !shown[3].open);
 
   // The status bar, and the list that it opens.
   const session = (sessionId, status) => ({ host: 'elsewhere', sessionId, title: `Session ${sessionId}`, from: 'demo · elsewhere', status });

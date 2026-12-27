@@ -55,6 +55,7 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(
     statusBar,
     vscode.commands.registerCommand('beekeeper.sessions', pickSession),
+    vscode.commands.registerCommand('beekeeper.dismiss', (key: string) => notifications.get(key)?.()), // from the link in a notification
     // Called by the host extension. False means the widget did not get the message.
     vscode.commands.registerCommand('beekeeper.send', async (message: ToWidget) => {
       if ('host' in message) hostName = message.host;
@@ -345,9 +346,12 @@ function notify({ host, id, sessionId, title, subtitle, body, stays }: Extract<F
   const key = JSON.stringify([host, sessionId]);
   notifications.get(key)?.(); // only the latest of each session
   // VS Code would make a link of [text](command:...), which an agent can write too, and run the command on a click.
-  const text = withoutIcons(`${title} (${subtitle})${NEW_LINE}${body}`.replaceAll('](', '] ('));
+  const text = withoutIcons(`${title.slice(0, 200)} (${subtitle})${NEW_LINE}${body}`.replaceAll('](', '] ('));
+  // VS Code gives it no × of its own. A parenthesis, as in the name of a host, would end the link.
+  const argument = encodeURIComponent(JSON.stringify([key])).replace(/[()]/g, (c) => (c === '(' ? '%28' : '%29'));
+  const dismiss = `${NEW_LINE}[Dismiss](command:beekeeper.dismiss?${argument} "Close this notification")`;
   // Undocumented: a text here names the button, which is Cancel otherwise.
-  const options = { location: vscode.ProgressLocation.Notification, title: text, cancellable: 'Open' as unknown as boolean };
+  const options = { location: vscode.ProgressLocation.Notification, title: text + dismiss, cancellable: 'Open' as unknown as boolean };
   vscode.window.withProgress(options, (progress, token) => new Promise<void>((resolve) => {
     progress.report({ increment: 0 }); // or a bar moves all the time
     let seconds = 10; // as long as VS Code shows others, and as there only while the user is in the window
