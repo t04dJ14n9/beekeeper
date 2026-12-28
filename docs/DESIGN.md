@@ -42,7 +42,7 @@ graph LR
 {"type":"open","host":"…","ids":["…"]}            // first after connecting: drop any other card of this host
 {"type":"sessions","host":"…","sessions":[{"sessionId":"…","name":"…","project":"…","status":"busy"}]}
 {"type":"withdraw","host":"…","id":"…"}          // answered elsewhere: remove the card
-{"type":"viewing","host":"…","sessionIds":["…"]}  // this window shows these sessions now. sessionId has the first, for a widget before 0.15.8
+{"type":"viewing","host":"…","sessionIds":["…"],"shown":["…"]}  // this window shows these sessions now. sessionId has the first, for a widget before 0.15.8. shown: those when it last had the focus
 
 // from the widget
 {"type":"answer","host":"…","id":"…","answers":{"Which color?":"Green"}}
@@ -96,6 +96,7 @@ A request comes as a notification, and highlighted in the list. A click on the n
 - The list never opens by itself. If the user has turned notifications off, or not allowed them yet, or a Focus on the Mac silences them, only the icon tells of news.
 - A notification comes while the list is open too, since the list may close before the user looks.
 - **In VS Code:** unless `beekeeper.notifications` is set to `system`, the widget sends all of these to the window that had the focus last, and that window shows them. With no window connected, the system does.
+  - It would be of no use to tell of a result in the window that shows its session. So the widget leaves that out also while another program is in front of the window. The sound still plays, and the card stays until the window has the focus again.
   - An extension can close only the notification of a progress. So it is one, at 0% and with a button that is called Open instead of Cancel, which is undocumented. Such a notification has no ×, so its text ends with a link to dismiss it, and never hides by itself. So a result closes after 10 seconds in a focused window, and a request once it is settled or seen.
   - VS Code drops line breaks. 40 ideographic spaces (U+3000) put the text on the line below the title at any width: at the end of a line they hang, and never start the next one. Other wide spaces and Unicode's line separators do not work. Checked in VS Code 1.151.1.
   - VS Code makes a link of `[text](command:…)` in it, and runs the command on a click. An agent can write that too, so the extension breaks such links up. It also leaves out `$(text)`, as an icon, unless something is between the two characters.
@@ -128,7 +129,7 @@ The user resizes the panel by its left and right sides and by the edge away from
 - Dragging a card that is already short never lowers the limit, or the next long card would be cut for no visible reason.
 - The side opposite the dragged one stays where it is until the panel hides. Next time it opens at the icon again.
 
-The host extension reports the sessions that are on screen in its window, as far as VS Code tells. There can be several. It reports none unless `window.state` has `focused`. It ignores `active`, which turns false after a minute without input: watching a long run is still viewing, and after a break the result is still on screen.
+The host extension reports the sessions that are on screen in its window, as far as VS Code tells. There can be several. It reports none unless `window.state` has `focused`. Apart from those, it reports as `shown` the ones that were on screen when the window last had the focus, since it still shows them behind another program. It ignores `active`, which turns false after a minute without input: watching a long run is still viewing, and after a break the result is still on screen.
 
 - **Terminal:** the session in `window.activeTerminal`. VS Code keeps that set while the user types in a file, so typing in an editor or choosing another tab cancels it, until the user switches terminals, prompts the session or comes back to its terminal. VS Code does not tell of the last, but the access time of the terminal's tty does: Claude asks for clicks into the terminal as input, and output does not change that time. The click that leaves the terminal is input too, so it counts only a second after the editor was used. Linux keeps the time to within 8 seconds, so a quick return may go unnoticed. VS Code does not tell of a click into a preview, picture, settings or browser tab that is open already, so then the terminal still counts, nor whether its panel is open.
 - **tmux:** its pane is the active one for that terminal's own client. With tmux's `focus-events` on, its client also tells whether the terminal has the keyboard focus, and that settles the question in place of the rule above. With it off, the `focused` flag is always set, so it counts only for a client that was seen without it. So the extension also looks half a second after its window lost the focus. tmux asks the terminal for this when a client attaches (tested with 3.4), so one that was attached before must attach again.

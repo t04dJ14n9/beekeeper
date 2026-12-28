@@ -70,6 +70,12 @@ try {
   await until('notify of the one out of sight', () => window.has('notify', 'untold'), 5);
   if (window.has('notify', '6h')) throw new Error('the widget notified of a session on screen');
   window.write({ type: 'withdraw', host: 'smoke', id: 'untold' });
+  // Nor does one in the window that would show the notification, while another program is in front of it.
+  window.write({ type: 'viewing', host: 'smoke', sessionId: null, sessionIds: [], shown: ['5h'] });
+  for (const sessionId of ['5h', 'untold2']) window.write({ type: 'finished', ...from, sessionId, id: `${sessionId}-behind`, text: 'Done' });
+  await until('notify of the one that no window shows', () => window.has('notify', 'untold2-behind'), 5);
+  if (window.has('notify', '5h-behind')) throw new Error('the widget notified in the window that shows the session');
+  for (const id of ['5h-behind', 'untold2-behind']) window.write({ type: 'withdraw', host: 'smoke', id });
   window.write({ type: 'viewing', host: 'smoke', sessionId: null, sessionIds: [] });
   // No window has it: one is asked to open it from tmux, and then the user is told.
   for (const w of [window, other]) w.write({ type: 'sessions', host: 'smoke', sessions: [aged('s', 'busy', 1)] });

@@ -104,6 +104,14 @@ test('a session counts as on screen by where the user last was', { skip: WINDOWS
   activeTabGroup.activeTab = { input: new TabInputWebview() };
   vscode.window.state.focused = true;
   await reported('s1'); // in spite of the preview above it
+
+  // The window loses the focus while tmux is asked, and tmux knows first: the window still shows the session.
+  const asked = path.join(home, 'asked');
+  fs.writeFileSync(path.join(home, 'tmux'), `#!/bin/sh\n[ $1 = list-clients ] && : > '${asked}' && sleep 0.3 && echo "${pid} ${pid} attached work"\nexit 0\n`);
+  while (!fs.existsSync(asked)) await sleep(10);
+  vscode.window.state.focused = false;
+  await reported(null);
+  assert.deepEqual(sent.filter(({ type }) => type === 'viewing').at(-1).shown, ['s1']);
 });
 
 test('chats of Claude and Codex count as on screen in tabs, and in the side bar while nothing else is used', { skip: WINDOWS }, async () => {
@@ -128,7 +136,11 @@ test('chats of Claude and Codex count as on screen in tabs, and in the side bar 
   await sleep(50);
   prompt('c1'); // in the side bar
   await seen('c1');
-  await sleep(50);
+  vscode.window.state.focused = false; // another program is in front, but this window still shows it
+  await seen();
+  assert.deepEqual(sent.filter(({ type }) => type === 'viewing').at(-1).shown, ['c1']);
+  vscode.window.state.focused = true;
+  await seen('c1');
   listeners.selection({ kind: 2 });
   await seen(); // the side bar may show something else by now
 

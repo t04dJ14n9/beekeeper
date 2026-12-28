@@ -28,6 +28,7 @@ const notified = new Map(); // session -> the card that its notification tells o
 let notifying = Promise.resolve(); // the system takes notifications and takes them back in the order that we ask
 const waits = new Map(); // session that waits for the user -> the timer of its notification, if it had no card
 const viewing = new Map(); // VS Code window's connection -> the sessions on screen there
+const shown = new Map(); // the same, but also while another program is in front of that window
 const windows = new Set(); // connections of the VS Code windows that can show a notification, the last one used at the end
 const known = new Map(JSON.parse(localStorage.known ?? '[]')); // every session of the last day, also when it or its window is closed
 const folders = JSON.parse(localStorage.folders ?? '{}'); // host -> the folder of its last VS Code window
@@ -141,6 +142,8 @@ function receive(message) {
   update();
   if (onScreen(message)) return;
   ring(message.type !== 'finished');
+  // VS Code would show it in the very window that shows the session.
+  if (message.type === 'finished' && config.notifications === 'vscode' && shown.get([...windows].at(-1))?.includes(sessionOf(message))) return;
   announce(key);
   if (message.type === 'finished') return;
   // Not while the user reads there: Allow would come to where another line was.
@@ -215,10 +218,12 @@ function ring(waiting) {
 }
 
 // Seeing a session takes its result out of the queue. Its question only hides, until you look away.
-function look({ type, connection, host, sessionId, sessionIds = sessionId ? [sessionId] : [] }) {
+function look({ type, connection, host, sessionId, sessionIds = sessionId ? [sessionId] : [], shown: ids = sessionIds }) {
   const hidden = [...cards].filter(([, { message }]) => onScreen(message));
   if (type === 'viewing') viewing.set(connection, sessionIds.map((id) => sessionOf({ host, sessionId: id })));
   else viewing.delete(connection);
+  if (type === 'viewing') shown.set(connection, ids.map((id) => sessionOf({ host, sessionId: id })));
+  else shown.delete(connection);
   for (const [key, { message }] of cards) {
     if (message.type === 'finished' && onScreen(message)) reply(key, { type: 'dismiss' }); // seen
     else if (onScreen(message)) unnotify(sessionOf(message));

@@ -18,7 +18,8 @@ const tellFocus = new Set<number>(); // tmux clients seen without the focus. The
 let reporter: core.Reporter;
 let editorUsedAt = 0;
 let terminalUsedAt = 0;
-let viewing: string | undefined; // session ids last reported
+let shown: string[] = []; // on screen here when this window last had the focus. Behind another program it still shows them
+let viewing: string | undefined; // what was last reported
 
 export function activate(context: vscode.ExtensionContext): void {
   reporter = new core.Reporter(async (message) => {
@@ -62,12 +63,15 @@ export function deactivate(): void {
 
 async function update(): Promise<void> {
   await reporter.tick();
-  const onScreen = await sessionsOnScreen();
+  const { focused } = vscode.window.state;
+  const found = await sessionsOnScreen();
+  // tmux may tell of the lost focus before VS Code does, so `found` counts only if the window kept it all along.
+  const onScreen = focused && vscode.window.state.focused ? (shown = found) : [];
   await letCodexAsk(onScreen);
   for (const id of onScreen) core.removeFinished(id);
-  const now = onScreen.join();
+  const now = JSON.stringify([onScreen, shown]);
   if (now === viewing) return;
-  if (await reporter.send({ type: 'viewing', host: core.HOST, sessionId: onScreen[0] ?? null, sessionIds: onScreen })) viewing = now;
+  if (await reporter.send({ type: 'viewing', host: core.HOST, sessionId: onScreen[0] ?? null, sessionIds: onScreen, shown })) viewing = now;
 }
 
 /** The Codex panel may show any of its threads, so being in its window is enough to stop holding their prompts. */
