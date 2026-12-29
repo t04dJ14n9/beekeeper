@@ -7,6 +7,7 @@ import * as vscode from 'vscode';
 import type { Resumable, ToHost } from '../../messages';
 import * as core from './core';
 import type { Session } from './core';
+import { CodexViews } from './codexViews';
 import { addAllHooks, hookFiles, writeScripts } from './install';
 
 const run = promisify(execFile);
@@ -16,6 +17,8 @@ const newChats = new WeakMap<vscode.Tab, string>(); // tab of Codex that was ope
 const tellFocus = new Set<number>(); // tmux clients seen without the focus. The others may always claim to have it
 
 let reporter: core.Reporter;
+let codexViews: CodexViews | undefined;
+let blurredAt = 0;
 let editorUsedAt = 0;
 let terminalUsedAt = 0;
 let shown: string[] = []; // on screen here when this window last had the focus. Behind another program it still shows them
@@ -30,6 +33,7 @@ export function activate(context: vscode.ExtensionContext): void {
     }
   });
   writeScripts();
+  if (context.logUri) codexViews = new CodexViews(context.logUri.fsPath);
 
   const timer = setInterval(update, 500);
   const inEditor = (event: vscode.TextEditorSelectionChangeEvent) => {
@@ -53,7 +57,12 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.window.onDidChangeActiveTerminal(() => (terminalUsedAt = Date.now())),
     vscode.window.onDidOpenTerminal(() => (terminalUsedAt = Date.now())),
     // No terminal of this window has the focus now, so this is when tmux clients show that they can tell.
-    vscode.window.onDidChangeWindowState(({ focused }) => focused || setTimeout(tmuxClients, 500)),
+    vscode.window.onDidChangeWindowState(({ focused }) => {
+      if (!focused) {
+        blurredAt = Date.now();
+        setTimeout(tmuxClients, 500);
+      }
+    }),
   );
 }
 
@@ -64,14 +73,18 @@ export function deactivate(): void {
 async function update(): Promise<void> {
   await reporter.tick();
   const { focused } = vscode.window.state;
-  const found = await sessionsOnScreen();
+  const { ids, sidebar } = await sessionsOnScreen();
   // tmux may tell of the lost focus before VS Code does, so `found` counts only if the window kept it all along.
-  const onScreen = focused && vscode.window.state.focused ? (shown = found) : [];
+  const keptFocus = focused && vscode.window.state.focused;
+  const onScreen = keptFocus ? (shown = ids) : [];
+  // Only suppress the in-window result popup. A possible side bar must not mark a result read
+  // or silence a request, and it must not persist as a confirmed view behind another window.
+  const display = keptFocus && sidebar ? [...shown, sidebar] : shown;
   await letCodexAsk(onScreen);
   for (const id of onScreen) core.removeFinished(id);
-  const now = JSON.stringify([onScreen, shown]);
+  const now = JSON.stringify([onScreen, display]);
   if (now === viewing) return;
-  if (await reporter.send({ type: 'viewing', host: core.HOST, sessionId: onScreen[0] ?? null, sessionIds: onScreen, shown })) viewing = now;
+  if (await reporter.send({ type: 'viewing', host: core.HOST, sessionId: onScreen[0] ?? null, sessionIds: onScreen, shown: display })) viewing = now;
 }
 
 /** The Codex panel may show any of its threads, so being in its window is enough to stop holding their prompts. */
@@ -98,8 +111,8 @@ async function chatsHere(sessions: Session[]): Promise<Session[]> {
 }
 
 /** The sessions that the user can see in this window, as far as VS Code tells. */
-async function sessionsOnScreen(): Promise<string[]> {
-  if (!vscode.window.state.focused) return [];
+async function sessionsOnScreen(): Promise<{ ids: string[]; sidebar?: string }> {
+  if (!vscode.window.state.focused) return { ids: [] };
   const sessions = core.readSessions();
   const chats = await chatsHere(sessions);
   const { all, activeTabGroup } = vscode.window.tabGroups;
@@ -131,14 +144,24 @@ async function sessionsOnScreen(): Promise<string[]> {
 
   // VS Code does not tell what the side bar shows, but the user has just prompted this one and gone nowhere else.
   const [chat] = chats;
-  if (chat && core.promptedAt(chat.sessionId) > Math.max(editorUsedAt, terminalUsedAt, input)) {
+  const prompted = chat ? core.promptedAt(chat.sessionId) : 0;
+  let sidebar: string | undefined;
+  if (chat && prompted > Math.max(editorUsedAt, terminalUsedAt, input)) {
     found.add(chat.sessionId);
     const { activeTab } = activeTabGroup;
     const isNew = activeTab?.input instanceof vscode.TabInputCustom && activeTab.input.uri.scheme === 'openai-codex' && !activeTab.input.uri.path.startsWith('/local/');
     if (isNew && chat.app === 'vscode' && !newChats.has(activeTab)) newChats.set(activeTab, chat.sessionId);
+  } else if (
+    chat?.app === 'vscode' && chat.agent === 'codex' && !found.size &&
+    prompted > Math.max(blurredAt, terminalUsedAt, input) && Date.now() - prompted < 60_000
+  ) {
+    // A click back into the side bar produces no event. A Codex tab (even a hidden one)
+    // could account for the subscription, so only use it when this window has no such tab.
+    const hasTab = all.some((g) => g.tabs.some(({ input }) => input instanceof vscode.TabInputCustom && input.uri.scheme === 'openai-codex'));
+    if (!hasTab && codexViews?.only() === chat.sessionId) sidebar = chat.sessionId;
   }
   found.delete(undefined);
-  return [...found] as string[];
+  return { ids: [...found] as string[], sidebar };
 }
 
 /** VS Code never answers for a restored terminal whose process is gone. */
