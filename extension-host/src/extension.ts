@@ -13,6 +13,7 @@ const run = promisify(execFile);
 const parents = new Map<number, Promise<number[]>>(); // process -> itself and its parents, which never change
 const ttys = new Map<number, Promise<string>>(); // shell -> the device of its terminal, which never changes either
 const newChats = new WeakMap<vscode.Tab, string>(); // tab of Codex that was opened without a thread -> the one started in it. Its address never tells
+const inTab = new Set<string>(); // chats seen in a tab, which another tab can hide
 const tellFocus = new Set<number>(); // tmux clients seen without the focus. The others may always claim to have it
 
 let reporter: core.Reporter;
@@ -118,6 +119,8 @@ async function sessionsOnScreen(): Promise<string[]> {
     }
   }
 
+  for (const id of found) if (id) inTab.add(id);
+
   const terminal = vscode.window.activeTerminal;
   const { session, client, shell } = terminal ? await sessionIn(terminal, sessions) : {};
   const input = shell ? await inputAt(shell) : 0;
@@ -129,13 +132,18 @@ async function sessionsOnScreen(): Promise<string[]> {
     if (client && tellFocus.has(client.pid) ? client.focused : used) found.add(session.sessionId);
   }
 
-  // VS Code does not tell what the side bar shows, but the user has just prompted this one and gone nowhere else.
+  // VS Code does not tell what the side bar shows. The chat prompted last stays there while the user is in an editor, but
+  // a terminal may be in the same side bar and take its place.
   const [chat] = chats;
-  if (chat && core.promptedAt(chat.sessionId) > Math.max(editorUsedAt, terminalUsedAt, input)) {
+  const promptedAt = chat ? core.promptedAt(chat.sessionId) : 0;
+  if (chat && promptedAt > Math.max(terminalUsedAt, input) && (promptedAt > editorUsedAt || !inTab.has(chat.sessionId))) {
     found.add(chat.sessionId);
     const { activeTab } = activeTabGroup;
     const isNew = activeTab?.input instanceof vscode.TabInputCustom && activeTab.input.uri.scheme === 'openai-codex' && !activeTab.input.uri.path.startsWith('/local/');
-    if (isNew && chat.app === 'vscode' && !newChats.has(activeTab)) newChats.set(activeTab, chat.sessionId);
+    if (isNew && promptedAt > editorUsedAt && chat.app === 'vscode' && !newChats.has(activeTab)) {
+      newChats.set(activeTab, chat.sessionId);
+      inTab.add(chat.sessionId);
+    }
   }
   found.delete(undefined);
   return [...found] as string[];

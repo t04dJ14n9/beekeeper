@@ -114,7 +114,7 @@ test('a session counts as on screen by where the user last was', { skip: WINDOWS
   assert.deepEqual(sent.filter(({ type }) => type === 'viewing').at(-1).shown, ['s1']);
 });
 
-test('chats of Claude and Codex count as on screen in tabs, and in the side bar while nothing else is used', { skip: WINDOWS }, async () => {
+test('chats of Claude and Codex count as on screen in tabs, and in the side bar until a terminal is used', { skip: WINDOWS }, async () => {
   const chats = [];
   after(() => chats.forEach((chat) => chat.kill()));
   const chat = (sessionId, name) => {
@@ -142,14 +142,27 @@ test('chats of Claude and Codex count as on screen in tabs, and in the side bar 
   vscode.window.state.focused = true;
   await seen('c1');
   listeners.selection({ kind: 2 });
-  await seen(); // the side bar may show something else by now
+  await sleep(1200);
+  await seen('c1'); // a click into a file does not hide the side bar
+  listeners.terminal();
+  await seen(); // but a terminal may have taken its place
+  await sleep(50);
+  prompt('c1');
+  await seen('c1');
 
   // Two tabs side by side, while the user is in neither.
   const claude = (label) => ({ activeTab: { label, input: Object.assign(new TabInputWebview(), { viewType: 'mainThreadWebview-claudeVSCodePanel' }) } });
   vscode.window.tabGroups.all = [activeTabGroup, claude('Refactor the par…')];
-  await seen('c2');
+  await seen('c1', 'c2');
   vscode.window.tabGroups.all = [claude('Fix the login test'), claude('Refactor the parser')];
   await seen('c1', 'c2');
+
+  // A chat in a tab is hidden once another tab is in front, unlike one in the side bar.
+  prompt('c2');
+  vscode.window.tabGroups.all = [activeTabGroup];
+  await sleep(50);
+  listeners.selection({ kind: 2 });
+  await seen();
 
   // A new chat of Codex: the address of its tab never tells the thread.
   const codex = { activeTab: { label: 'new', input: Object.assign(new TabInputCustom(), { uri: { scheme: 'openai-codex', path: '/extension/panel/new' } }) } };
