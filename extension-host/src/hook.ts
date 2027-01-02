@@ -20,6 +20,7 @@ const APPS: Record<string, string> = { 'codex-tui': 'cli', codex_vscode: 'vscode
 /** What the agents write to the hook. Each event brings only some of it. */
 interface Input {
   session_id: string;
+  turn_id?: string; // Codex
   hook_event_name: string;
   cwd: string;
   transcript_path: string; // Codex
@@ -39,7 +40,7 @@ const PREVIEW = 200; // characters of the user's last prompt on a card
 const WRAPPING = /^\s*# [^]*\n## My request[^\n]*:\s*/; // what the Codex app puts before a prompt, such as selected text
 
 type Program = { id: number; program: string };
-type Update = Pick<Session, 'sessionId' | 'cwd' | 'agent'> & Partial<Pick<Session, 'name' | 'app' | 'status' | 'pid'>> & { prompt?: string };
+type Update = Pick<Session, 'sessionId' | 'cwd' | 'agent'> & Partial<Pick<Session, 'name' | 'app' | 'status' | 'pid' | 'turnStartedAt'>> & { prompt?: string };
 /** What an answer file holds: the user's reply, or a sign that they are at the session itself. */
 type Answer = { type: 'answer'; answers: Record<string, string> } | { type: 'decision'; allow: boolean } | { type: 'reveal' | 'dismiss' | 'seen' };
 
@@ -104,6 +105,28 @@ async function main() {
   }
 }
 
+/** The user may have switched to a terminal while Codex was starting this hook. */
+function codexTurnStart(log: string, turnId?: string): number | undefined {
+  // Read backwards only as far as the latest turn boundary. A partial last line is normal.
+  for (let end = log.length; end > 0;) {
+    const start = log.lastIndexOf('\n', end - 1) + 1;
+    const line = log.slice(start, end);
+    end = start - 1;
+    if (!/task_started|task_complete|turn_aborted/.test(line)) continue;
+    try {
+      const { type, timestamp, payload } = JSON.parse(line);
+      if (type !== 'event_msg') continue;
+      if (payload.type === 'task_complete' || payload.type === 'turn_aborted') return;
+      if (payload.type !== 'task_started') continue;
+      if (turnId && payload.turn_id !== turnId) return;
+      const time = Date.parse(timestamp);
+      const age = Date.now() - time;
+      if (age >= 0 && age < 60_000) return time;
+      return;
+    } catch {} // incomplete line
+  }
+}
+
 async function codex(input: Input): Promise<void> {
   const { session_id: sessionId, hook_event_name: event, transcript_path: transcript, cwd } = input;
   if (event === 'SessionEnd') return forget(sessionId);
@@ -117,6 +140,7 @@ async function codex(input: Input): Promise<void> {
   const session = await remember({
     sessionId, cwd, app, agent: 'codex', ...(terminal && { pid: terminal }),
     name: threadName(sessionId), prompt: input.prompt?.replace(WRAPPING, ''),
+    ...(event === 'UserPromptSubmit' && app === 'vscode' && { turnStartedAt: codexTurnStart(log, input.turn_id) }),
     status: statuses[event] ?? 'idle',
   }, event === 'SessionStart', (chain) => chain.find(({ program }) => /(^|[\\/])codex(\.exe)?$/i.test(program)));
   if (!session) return;

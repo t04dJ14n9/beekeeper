@@ -70,7 +70,7 @@ test('a tmux session shown elsewhere opens here only when no other window has it
   assert.ok(sent.some(({ type, sessionId }) => type === 'not here' && sessionId === 's1'));
   assert.equal(opened.length, 0);
   await commands['beekeeper.host.receive']({ type: 'reveal', host, sessionId: 's1', attach: true });
-  assert.deepEqual(opened, [{ name: 'my work', shellPath: 'tmux', shellArgs: ['attach', '-t', '=my work:@1'] }]);
+  assert.deepEqual(opened, [{ name: 'my work', shellPath: 'tmux', shellArgs: ['attach', '-t', '=my work:@1.%1'] }]);
 
   // Codex runs its threads in one process that belongs to no window. The panel can show any of them.
   const thread = (sessionId) => fs.writeFileSync(path.join(home, '.beekeeper', 'agents', `${sessionId}.json`), JSON.stringify({ pid: process.ppid, sessionId, cwd: '/x/demo', agent: 'codex', app: 'vscode', status: 'idle', updatedAt: 5, host }));
@@ -88,7 +88,7 @@ test('a tmux session shown elsewhere opens here only when no other window has it
   await once(codex, 'spawn');
   fs.writeFileSync(path.join(home, 'tmux'), `#!/bin/sh\n[ $1 = list-panes ] && echo "${codex.pid} %2 @2 other"\nexit 0\n`);
   await commands['beekeeper.host.receive']({ type: 'reveal', host, sessionId: 't2' });
-  assert.deepEqual([links.length, opened.at(-1).shellArgs], [1, ['attach', '-t', '=other:@2']]);
+  assert.deepEqual([links.length, opened.at(-1).shellArgs], [1, ['attach', '-t', '=other:@2.%2']]);
 
   // One whose window is closed goes on in a new terminal, in its folder.
   const reveal = (sessionId, session) => commands['beekeeper.host.receive']({ type: 'reveal', host, sessionId, attach: true, session });
@@ -96,16 +96,28 @@ test('a tmux session shown elsewhere opens here only when no other window has it
   assert.deepEqual(opened.at(-1), { cwd: home, text: 'claude --resume gone' });
   await reveal('gone2', { cwd: home, agent: 'codex', app: 'cli' });
   assert.equal(opened.at(-1).text, 'codex resume gone2');
+  await reveal('gone-cursor', { cwd: home, agent: 'cursor' });
+  assert.equal(opened.at(-1).text, 'cursor-agent --resume gone-cursor');
   const before = opened.length;
   await reveal('x; rm -rf y', { cwd: home });
-  await reveal('gone3', { cwd: path.join(home, 'no such folder') });
+  const result = path.join(home, '.beekeeper', 'items', 'result.json');
+  fs.writeFileSync(result, JSON.stringify({ id: 'result', type: 'finished', host, sessionId: 'gone3', time: Date.now() }));
+  await commands['beekeeper.host.receive']({ type: 'reveal', host, id: 'result', sessionId: 'gone3', attach: true, session: { cwd: path.join(home, 'no such folder') } });
+  assert.ok(fs.existsSync(result), 'a failed attempt must keep the result');
+  const newer = path.join(home, '.beekeeper', 'items', 'newer.json');
+  fs.writeFileSync(newer, JSON.stringify({ id: 'newer', type: 'finished', host, sessionId: 'gone3', time: Date.now() }));
+  await commands['beekeeper.host.receive']({ type: 'reveal', host, id: 'result', sessionId: 'gone3', attach: true, session: { cwd: home } });
+  assert.ok(!fs.existsSync(result) && fs.existsSync(newer), 'a successful retry clears only the result that was clicked');
+  vscode.env.openExternal = async () => false;
+  await reveal('declined', { cwd: home, agent: 'codex', app: 'vscode' });
+  assert.equal(missing('declined'), 1);
   // Nor one that is at work out of reach.
   fs.writeFileSync(path.join(home, 'tmux'), '#!/bin/sh\nexit 0\n');
   const claude = path.join(home, '.claude', 'sessions', `${agent.pid}.json`);
   const busy = { ...JSON.parse(fs.readFileSync(claude, 'utf8')), status: 'busy', cwd: home };
   fs.writeFileSync(claude, JSON.stringify(busy));
   await reveal('s1');
-  assert.deepEqual([opened.length, missing('x; rm -rf y'), missing('gone3'), missing('s1')], [before, 1, 1, 2]);
+  assert.deepEqual([opened.length, missing('x; rm -rf y'), missing('gone3'), missing('s1')], [before + 1, 1, 1, 2]);
   fs.writeFileSync(claude, JSON.stringify({ ...busy, status: 'idle' }));
   await until(() => !fs.existsSync(path.join(home, '.beekeeper', 'claim-s1'))); // from the first time
   await reveal('s1');

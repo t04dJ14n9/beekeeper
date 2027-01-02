@@ -55,7 +55,11 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(
     statusBar,
     vscode.commands.registerCommand('beekeeper.sessions', pickSession),
-    vscode.commands.registerCommand('beekeeper.dismiss', (key: string) => notifications.get(key)?.()), // from the link in a notification
+    vscode.commands.registerCommand('beekeeper.dismiss', (key: string) => {
+      if (!notifications.has(key)) return;
+      notifications.get(key)!();
+      write({ type: 'dismissed', key });
+    }),
     // Called by the host extension. False means the widget did not get the message.
     vscode.commands.registerCommand('beekeeper.send', async (message: ToWidget) => {
       if ('host' in message) hostName = message.host;

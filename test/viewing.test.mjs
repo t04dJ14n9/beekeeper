@@ -21,13 +21,18 @@ class TabInputWebview { viewType = 'markdown.preview'; }
 class TabInputCustom {}
 class TabInputTerminal {}
 const sent = [];
+const commands = {};
+const opens = [];
 const activeTabGroup = { activeTab: { input: new TabInputText() } };
 const vscode = {
   TabInputText, TabInputTextDiff, TabInputWebview, TabInputCustom, TabInputTerminal,
   TextEditorSelectionChangeKind: { Keyboard: 1, Mouse: 2, Command: 3 },
   commands: {
-    registerCommand: () => ({ dispose() {} }),
-    executeCommand: async (name, message) => name === 'beekeeper.send' && !!sent.push(message),
+    registerCommand: (name, run) => { commands[name] = run; return { dispose() {} }; },
+    executeCommand: async (name, ...args) => {
+      if (name === 'vscode.openWith') opens.push(args);
+      if (name === 'beekeeper.send') return !!sent.push(args[0]);
+    },
   },
   window: {
     state: { focused: true },
@@ -112,9 +117,25 @@ test('a session counts as on screen by where the user last was', { skip: WINDOWS
   vscode.window.state.focused = false;
   await reported(null);
   assert.deepEqual(sent.filter(({ type }) => type === 'viewing').at(-1).shown, ['s1']);
+
+  // Cursor Agent CLI shares the terminal and tmux rules. Change panes without changing the VS Code terminal.
+  fs.rmSync(path.join(home, '.claude', 'sessions', `${pid}.json`));
+  fs.writeFileSync(path.join(home, '.beekeeper', 'agents', 'cursor.json'), JSON.stringify({
+    pid, sessionId: 'cursor', agent: 'cursor', cwd: '/x/demo', status: 'busy', updatedAt: Date.now(),
+  }));
+  flags(',focused');
+  vscode.window.state.focused = true;
+  await reported('cursor');
+  fs.writeFileSync(path.join(home, 'tmux'), `#!/bin/sh\necho "${pid} 99999999 attached,focused work"\n`);
+  await reported(null);
+  fs.writeFileSync(path.join(home, 'tmux'), '#!/bin/sh\nexit 0\n');
+  listeners.terminal();
+  await reported('cursor');
+  vscode.window.state.focused = false;
+  await reported(null);
 });
 
-test('chats of Claude and Codex count as on screen in tabs, and in the side bar until a terminal is used', { skip: WINDOWS }, async () => {
+test('tabs confirm viewing, while a possible side bar only quiets results', { skip: WINDOWS }, async () => {
   const chats = [];
   after(() => chats.forEach((chat) => chat.kill()));
   const chat = (sessionId, name) => {
@@ -127,6 +148,12 @@ test('chats of Claude and Codex count as on screen in tabs, and in the side bar 
     for (const end = Date.now() + 5000; Date.now() < end && last().join() !== ids.join(); await sleep(100));
     assert.deepEqual(last(), ids);
   };
+  const sidebar = async (id) => {
+    const last = () => sent.filter(({ type }) => type === 'viewing').at(-1);
+    for (const end = Date.now() + 5000; Date.now() < end && last().sidebar !== id; await sleep(100));
+    assert.equal(last().sidebar, id);
+    assert.ok(!last().sessionIds.includes(id));
+  };
   vscode.window.activeTerminal = undefined;
   vscode.window.state.focused = true;
   activeTabGroup.activeTab = { input: new TabInputText() };
@@ -135,25 +162,26 @@ test('chats of Claude and Codex count as on screen in tabs, and in the side bar 
   listeners.selection({ kind: 2 });
   await sleep(50);
   prompt('c1'); // in the side bar
-  await seen('c1');
-  vscode.window.state.focused = false; // another program is in front, but this window still shows it
-  await seen();
-  assert.deepEqual(sent.filter(({ type }) => type === 'viewing').at(-1).shown, ['c1']);
+  await sidebar('c1');
+  vscode.window.state.focused = false;
+  await sidebar(undefined);
+  assert.deepEqual(sent.filter(({ type }) => type === 'viewing').at(-1).shown, []);
   vscode.window.state.focused = true;
-  await seen('c1');
+  await sidebar('c1');
   listeners.selection({ kind: 2 });
   await sleep(1200);
-  await seen('c1'); // a click into a file does not hide the side bar
+  await sidebar('c1'); // a click into a file does not hide the side bar
   listeners.terminal();
-  await seen(); // but a terminal may have taken its place
+  await sidebar(undefined);
   await sleep(50);
   prompt('c1');
-  await seen('c1');
+  await sidebar('c1');
 
   // Two tabs side by side, while the user is in neither.
   const claude = (label) => ({ activeTab: { label, input: Object.assign(new TabInputWebview(), { viewType: 'mainThreadWebview-claudeVSCodePanel' }) } });
   vscode.window.tabGroups.all = [activeTabGroup, claude('Refactor the par…')];
-  await seen('c1', 'c2');
+  await seen('c2');
+  await sidebar('c1');
   vscode.window.tabGroups.all = [claude('Fix the login test'), claude('Refactor the parser')];
   await seen('c1', 'c2');
 
@@ -163,6 +191,8 @@ test('chats of Claude and Codex count as on screen in tabs, and in the side bar 
   await sleep(50);
   listeners.selection({ kind: 2 });
   await seen();
+
+  await sidebar(undefined);
 
   // A new chat of Codex: the address of its tab never tells the thread.
   const codex = { activeTab: { label: 'new', input: Object.assign(new TabInputCustom(), { uri: { scheme: 'openai-codex', path: '/extension/panel/new' } }) } };
@@ -179,4 +209,57 @@ test('chats of Claude and Codex count as on screen in tabs, and in the side bar 
   thread('t2');
   await sleep(1200);
   await seen('t1');
+
+  // A reveal must use the same tab identity as the visibility check, even when its URI still says "new".
+  const original = codex.activeTab;
+  codex.activeTab = { input: new TabInputText() };
+  original.group = codex;
+  codex.viewColumn = 2;
+  codex.tabs = [codex.activeTab, original];
+  await seen();
+  const local = sent.find(({ type }) => type === 'sessions').host;
+  await commands['beekeeper.host.receive']({ type: 'reveal', host: local, sessionId: 't1' });
+  assert.deepEqual(opens, [[original.input.uri, 'chatgpt.conversationEditor', 2]]);
+
+  // The user opens a terminal before the hook finishes recording a side bar prompt.
+  const turnStartedAt = Date.now();
+  await sleep(20);
+  listeners.opened();
+  await sleep(20);
+  fs.writeFileSync(path.join(home, '.beekeeper', 'agents', 't3.json'), JSON.stringify({
+    pid: chats[0].pid, sessionId: 't3', cwd: '/x/demo', agent: 'codex', app: 'vscode', status: 'busy', updatedAt: Date.now(), turnStartedAt,
+  }));
+  prompt('t3');
+  await sleep(1100);
+  assert.equal(sent.filter(({ type }) => type === 'viewing').at(-1).sidebar, undefined);
+  fs.rmSync(path.join(home, '.beekeeper', 'agents', 't3.json'));
+
+  // This tab was already behind an editor on the first poll, so it never entered the active-tab history.
+  const hidden = { input: Object.assign(new TabInputCustom(), { uri: { scheme: 'openai-codex', path: '/local/t2' } }) };
+  const group = { activeTab: activeTabGroup.activeTab, tabs: [activeTabGroup.activeTab, hidden] };
+  vscode.window.tabGroups = { ...vscode.window.tabGroups, activeTabGroup: group, all: [group] };
+  prompt('t2');
+  await sleep(50);
+  listeners.selection({ kind: 2 });
+  const { host } = sent.find(({ type }) => type === 'sessions');
+  const items = path.join(home, '.beekeeper', 'items');
+  const card = { host, sessionId: 't2', time: Date.now(), agent: 'codex', project: 'test', title: 'Hidden' };
+  fs.writeFileSync(path.join(items, 'result.json'), JSON.stringify({ ...card, id: 'result', type: 'finished', text: 'Done' }));
+  fs.writeFileSync(path.join(items, 'ask.json'), JSON.stringify({ ...card, id: 'ask', type: 'permission', held: true }));
+  await sleep(1100);
+  await seen();
+  await sidebar(undefined);
+  assert.ok(fs.existsSync(path.join(items, 'result.json')));
+  assert.ok(!fs.existsSync(path.join(items, 'ask.answer')));
+  group.tabs = [group.activeTab];
+  await sleep(750); // observe the tab closing before the next prompt
+  prompt('t2'); // a new prompt after the tab was closed, possibly in the side bar
+  await sidebar('t2');
+  assert.ok(fs.existsSync(path.join(items, 'result.json')));
+  assert.ok(!fs.existsSync(path.join(items, 'ask.answer')));
+  group.activeTab = hidden;
+  group.tabs.push(hidden);
+  await seen('t2');
+  assert.ok(!fs.existsSync(path.join(items, 'result.json')));
+  assert.equal(JSON.parse(fs.readFileSync(path.join(items, 'ask.answer'))).type, 'seen');
 });

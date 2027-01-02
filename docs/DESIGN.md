@@ -39,10 +39,10 @@ graph LR
 {"type":"finished","id":"…","host":"…","sessionId":"…","project":"…","title":"…","prompt":"…","text":"…"}  // prompt: the start of what the user last sent, if known
 {"type":"question","id":"…","host":"…","sessionId":"…","project":"…","questions":[/* Claude's questions array */]}
 {"type":"permission","id":"…","host":"…","sessionId":"…","project":"…","tool":"Bash","detail":"touch a.txt"}
-{"type":"open","host":"…","ids":["…"]}            // first after connecting: drop any other card of this host
+{"type":"open","host":"…","ids":["…"]}            // first after connecting. Other connected reporters can still vouch for a card
 {"type":"sessions","host":"…","sessions":[{"sessionId":"…","name":"…","project":"…","status":"busy"}]}
 {"type":"withdraw","host":"…","id":"…"}          // answered elsewhere: remove the card
-{"type":"viewing","host":"…","sessionIds":["…"],"shown":["…"]}  // this window shows these sessions now. sessionId has the first, for a widget before 0.15.8. shown: those when it last had the focus
+{"type":"viewing","host":"…","sessionIds":["…"],"shown":["…"],"sidebar":"…"}  // this window shows these sessions now. sessionId has the first, for a widget before 0.15.8. shown: those when it last had the focus. Optional sidebar: a possible chat that quiets only the result
 
 // from the widget
 {"type":"answer","host":"…","id":"…","answers":{"Which color?":"Green"}}
@@ -58,6 +58,7 @@ graph LR
 {"type":"not here","host":"…","sessionId":"…"}    // in reply to reveal: this window does not show that session
 {"type":"show"}                                   // open the list of sessions
 {"type":"focused","process":1}                    // this window has the focus now
+{"type":"dismissed","key":"…"}                     // the user dismissed the VS Code alert. Do not transfer it to another window
 {"type":"clicked","host":"…","id":"…","sessionId":"…","title":"…"}  // Open, on the notification of a notify
 
 // from standalone.js only
@@ -91,7 +92,8 @@ The widget keeps the queue: questions and permissions first, then finished sessi
 
 A request comes as a notification, and highlighted in the list. A click on the notification goes to the session, as Open on the card does. When the request is settled, its notification goes as well. A session that has finished, failed or was interrupted sends one too, which goes once the user has seen it. So does a session that has waited for 2 seconds without a request, as when it asks something that no hook tells of.
 
-- Each session has only its latest one. If that told of a request which is now settled, an earlier request that still waits gets its own again.
+- Each session has one notification. A pending request takes priority over a later result. If the newest request is settled, the previous unanswered one gets its own alert again.
+- A background window joining the widget does not change the destination. If the receiving window closes, still-pending alerts for reachable sessions move to the next window or the system. A dismissed alert stays dismissed.
 - It has no Allow button, since the system cuts long texts short and nothing may be approved unseen.
 - The list never opens by itself. If the user has turned notifications off, or not allowed them yet, or a Focus on the Mac silences them, only the icon tells of news.
 - A notification comes while the list is open too, since the list may close before the user looks.
@@ -133,10 +135,12 @@ The host extension reports the sessions that are on screen in its window, as far
 
 - **Terminal:** the session in `window.activeTerminal`. VS Code keeps that set while the user types in a file, so typing in an editor or choosing another tab cancels it, until the user switches terminals, prompts the session or comes back to its terminal. VS Code does not tell of the last, but the access time of the terminal's tty does: Claude asks for clicks into the terminal as input, and output does not change that time. The click that leaves the terminal is input too, so it counts only a second after the editor was used. Linux keeps the time to within 8 seconds, so a quick return may go unnoticed. VS Code does not tell of a click into a preview, picture, settings or browser tab that is open already, so then the terminal still counts, nor whether its panel is open.
 - **tmux:** its pane is the active one for that terminal's own client. With tmux's `focus-events` on, its client also tells whether the terminal has the keyboard focus, and that settles the question in place of the rule above. With it off, the `focused` flag is always set, so it counts only for a client that was seen without it. So the extension also looks half a second after its window lost the focus. tmux asks the terminal for this when a client attaches (tested with 3.4), so one that was attached before must attach again.
-- **Tabs of Claude and Codex:** the one in front in each group of editors, so also beside the file that the user is in. A tab of Claude has the name of its session, or else it is taken for the one prompted last. A tab of Codex has the thread in its address, but not when it was opened for a new chat. Then it is the one prompted while the tab was in front.
-- **Side bar:** VS Code does not tell what it shows. The chat of Claude or Codex prompted last in this window counts until the user goes to a terminal, which may be in the same side bar and take its place. Coming back from there without a prompt goes unnoticed. An editor does not hide the side bar, so it ends this only for a chat that was seen in a tab.
+- **Tabs of Claude and Codex:** the one in front in each group of editors, so also beside the file that the user is in. A Claude tab counts when its title or truncated prefix identifies one session. A tab of Codex has the thread in its address, but not when it was opened for a new chat. Then it is the one prompted while the tab was in front. The same association identifies the original tab and editor group when opening a result.
+- **Side bar** — VS Code does not report the visible chat. A prompt in this window since startup suggests a side bar until the user goes to a terminal. A click into an editor alone does not end this hint. Check inactive tabs too, including tabs restored behind a file. Only a new prompt after a tab has gone can suggest the same session in the side bar. A possible side bar quiets a completion, keeps the result unread and never hides a request or answers a hook.
 
-For a plain terminal, the widget compares the title of the foreground window with the names of the PC's sessions.
+Codex can launch its prompt hook after a switch to Terminal. For VS Code chats, use the start time of the current turn in the transcript when available. Ignore a different turn, a completed turn or a timestamp over a minute old. Opening or switching a terminal triggers a visibility check immediately. If another window delivers the result first, the widget checks the side bar hint once more after 750 ms, allowing one regular poll. A result that has been replaced, dismissed or superseded by a request cannot trigger this delayed alert.
+
+The same terminal and tmux rules cover interactive Cursor Agent CLI. Outside VS Code, the Windows widget can also compare the foreground window title with local session names. Plain macOS terminals do not provide that signal here.
 
 ### Local and remote together
 
@@ -217,7 +221,7 @@ Source: [Claude Code hooks](https://code.claude.com/docs/en/hooks).
 
 ### Finding the right terminal
 
-1. **tmux:** match `pane_pid` with the parents of Claude's process. Pane ids such as `%0` repeat when two tmux servers run. Then find a client in the same session group whose own parents include a VS Code `terminal.processId`, show that terminal, and select the window and pane. With no client attached, one window that has the project open attaches a new terminal.
+1. **tmux:** match `pane_pid` with the parents of Claude's process. Pane ids such as `%0` repeat when two tmux servers run. Then find a client in the same session group whose own parents include a VS Code `terminal.processId`, show that terminal, and select the window and pane. With no client attached, a window attaches a new terminal to the exact session, window and pane, preferring a window with the project open.
 2. **Terminal in VS Code:** match the parents of Claude's process with `terminal.processId`. VS Code never answers for a restored terminal whose process is gone, so don't wait forever.
 3. **Claude chat:** `claude-vscode.editor.open` with the session ID, in the window whose extension host started that Claude. The session opens where it already is: a tab, the side bar, or wherever that view was moved. The setting decides only if it is open nowhere. The last argument is `{ programmatic: 'honor-preferred-location' }`: the plain command always opens a tab, and also changes `claudeCode.preferredLocation` to match.
 4. **Raising a VS Code window:** the widget does it, in about 10 ms. Each window's extension reports when it has focus, and the widget answers with the handle of the window in front. A window not focused yet is found by its folder in the title. The last resort, `raise.ps1`, runs `Code.exe --folder-uri <uri>` as `code <folder>` does. It takes 1 to 2 seconds, and Windows refuses it if the user clicks or types meanwhile.
@@ -230,7 +234,7 @@ Source: [Claude Code hooks](https://code.claude.com/docs/en/hooks).
 Tested with Codex 0.180.0 on Linux, and with the Codex in the VS Code extension on Windows, on 2026-12-23.
 
 - Hooks go in `~/.codex/hooks.json`. The user must trust each one with `/hooks`, and again after its command changes.
-- **Codex shows its own prompt only after the `PermissionRequest` hook ends.** So the hook holds the request only until the user answers in the widget, dismisses the card, clicks Open, or looks at the session. The panel can show any thread, so being in its VS Code window counts as looking. After looking, the card stays with only Open, until the transcript grows.
+- **Codex shows its own prompt only after the `PermissionRequest` hook ends.** So the hook holds the request only until the user answers in the widget, dismisses the card, clicks Open, or looks at the session. Only a matching visible session counts as looking. A passive handoff can create an answer file only if none exists, so a concurrent decision takes priority. After looking, the card stays with only Open until the transcript grows.
 - For the desktop app nothing is held, since we cannot tell when the user looks at it.
 - `PermissionRequest` also fires when `approvals_reviewer` is `auto_review`. The hook reads that from the transcript and does nothing.
 - Codex has no file of running sessions. The hook keeps `~/.beekeeper/agents/<session id>.json` with the pid of the Codex process.

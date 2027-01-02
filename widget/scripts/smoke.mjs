@@ -1,5 +1,6 @@
 // Starts the built widget, sends it one card of each kind, and expects it to leave once nobody needs it.
 // Not while another widget is running: only one can.
+import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { connect } from 'node:net';
@@ -54,9 +55,9 @@ try {
   ]) window.write(message);
   await until('notify of every card', () => ['1', '2', '3'].every((id) => window.has('notify', id)), 5);
   // One entry for each session, whatever it has, in every window. Its age tells whether it is active, idle or left out.
-  // The one of `far` below is still there, as closed, from the run before.
+  // Closed sessions can remain from the last run.
   const listed = ({ got }) => got.filter(({ type }) => type === 'list').at(-1)?.sessions.map(({ sessionId, status }) => `${sessionId} ${status}`).join();
-  await until('list the sessions', () => [window, other].every((w) => listed(w).replace(',f closed', '') === 's waiting,long busy,4h active,untold active,6h idle'), 5);
+  await until('list the sessions', () => [window, other].every((w) => listed(w).split(',').filter((s) => !s.endsWith(' closed')).join() === 's waiting,long busy,4h active,untold active,6h idle'), 5);
   window.write({ type: 'clicked', ...from, id: '2' });
   await until('open the session of a request', () => window.has('reveal', '2'), 5);
   window.write({ type: 'withdraw', host: 'smoke', id: '3' });
@@ -77,6 +78,78 @@ try {
   if (window.has('notify', '5h-behind')) throw new Error('the widget notified in the window that shows the session');
   for (const id of ['5h-behind', 'untold2-behind']) window.write({ type: 'withdraw', host: 'smoke', id });
   window.write({ type: 'viewing', host: 'smoke', sessionId: null, sessionIds: [] });
+  // A guessed sidebar suppresses only the completion alert. Its result is still available.
+  const state = (id) => window.got.filter((m) => m.type === 'list').at(-1).sessions.find((s) => s.sessionId === id)?.status;
+  const log = (id) => window.got.filter((m) => m.sessionId === id && ['notify', 'unnotify'].includes(m.type));
+  const withdraw = (id) => window.write({ type: 'withdraw', host: 'smoke', id });
+  const chat = { ...from, sessionId: 'sidebar' };
+  window.write({ type: 'viewing', host: 'smoke', sessionIds: [], sidebar: 'sidebar' });
+  window.write({ type: 'finished', ...chat, id: 'quiet', text: 'Done' });
+  await until('keep the guessed result', () => state('sidebar') === 'finished', 5);
+  assert.equal(log('sidebar').length, 0);
+  window.write({ type: 'permission', ...chat, id: 'ask', tool: 'Review', detail: 'Review changes' });
+  await until('notify of a possible sidebar request', () => window.has('notify', 'ask'), 5);
+  window.write({ type: 'finished', ...chat, id: 'later', text: 'Done again' });
+  window.write({ type: 'viewing', host: 'smoke', sessionIds: [] });
+  // Use a second result as a barrier. The pending request keeps its persistent notification.
+  window.write({ type: 'finished', ...from, sessionId: 'fresh', id: 'fresh', text: 'Fresh' });
+  await until('show another result', () => window.has('notify', 'fresh'), 5);
+  assert.deepEqual(log('sidebar').map((m) => m.id), ['ask']);
+  withdraw('ask');
+  await until('retain the later result', () => state('sidebar') === 'finished', 5);
+  withdraw('later');
+
+  // Another reporter can deliver a fast reply just before the focused window reports a switch to Terminal.
+  window.write({ type: 'viewing', host: 'smoke', sessionIds: [], sidebar: 'rapid' });
+  window.write({ type: 'finished', ...from, sessionId: 'rapid', id: 'rapid', text: 'Fast reply' });
+  await until('retain the quiet reply', () => state('rapid') === 'finished', 5);
+  assert.equal(log('rapid').length, 0);
+  window.write({ type: 'viewing', host: 'smoke', sessionIds: [] });
+  await until('notify after a quick switch', () => window.has('notify', 'rapid'), 5);
+  assert.deepEqual(log('rapid').map((m) => m.id), ['rapid']);
+  withdraw('rapid');
+  // A reply still in view after the extra poll stays quiet when the user leaves much later.
+  window.write({ type: 'viewing', host: 'smoke', sessionIds: [], sidebar: 'passive' });
+  window.write({ type: 'finished', ...from, sessionId: 'passive', id: 'passive', text: 'Still here' });
+  await until('keep the visible sidebar result', () => state('passive') === 'finished', 5);
+  await sleep(1000);
+  window.write({ type: 'viewing', host: 'smoke', sessionIds: [] });
+  withdraw('passive');
+
+  // A second reporter connects in the background with a snapshot older than the first window's card.
+  const background = openWindow();
+  await until('connect a background window', () => background.has('list'), 5);
+  assert.equal(log('passive').length, 0);
+  background.write({ type: 'open', host: 'smoke', ids: ['1', '2'] });
+  background.write({ type: 'finished', ...from, sessionId: 'fresh', id: 'fresh', text: 'Fresh' });
+  background.write({ type: 'question', ...from, sessionId: 'handoff', id: 'stay', questions: [] });
+  await until('keep the focused destination', () => window.has('notify', 'stay'), 5);
+  assert.deepEqual(log('fresh').map((m) => m.id), ['fresh']);
+  assert.equal(state('fresh'), 'finished');
+  background.write({ type: 'focused', process: 1 });
+  background.write({ type: 'question', ...from, sessionId: 'handoff', id: 'move', questions: [] });
+  await until('notify the new foreground window', () => background.has('notify', 'move'), 5);
+  background.close();
+  await until('transfer the unanswered request', () => window.has('notify', 'move'), 5);
+  withdraw('stay');
+  withdraw('move');
+  withdraw('fresh');
+
+  // Waiting without a card: re-arm on leaving, and cancel immediately if the last reporter disconnects.
+  const waiting = (id) => ({ type: 'sessions', host: 'smoke', sessions: [aged(id, 'waiting', 1)] });
+  window.write({ type: 'viewing', host: 'smoke', sessionIds: ['watch'] });
+  window.write(waiting('watch'));
+  const transient = openWindow();
+  transient.write({ ...waiting('departed'), host: 'gone' });
+  await until('report a waiting session', () => state('departed') === 'waiting', 5);
+  transient.close();
+  await until('close the departing session', () => state('departed') === 'closed', 5);
+  await sleep(2200);
+  assert.equal(log('departed').length + log('watch').length, 0);
+  window.write({ type: 'viewing', host: 'smoke', sessionIds: [] });
+  await until('notify after looking away', () => log('watch').length === 1, 5);
+  assert.equal(log('watch')[0].type, 'notify');
+
   // No window has it: one is asked to open it from tmux, and then the user is told.
   for (const w of [window, other]) w.write({ type: 'sessions', host: 'smoke', sessions: [aged('s', 'busy', 1)] });
   window.write({ type: 'clicked', ...from, id: '3' });

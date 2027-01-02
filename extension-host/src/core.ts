@@ -31,6 +31,7 @@ export interface Session {
   entrypoint?: string; // Claude only
   agent?: Agent; // the others only
   app?: string; // Codex only
+  turnStartedAt?: number; // Codex in VS Code can report the submission before its hook ran
   host?: string; // the others only
 }
 
@@ -158,14 +159,25 @@ export function removeItem(id: string): void {
   for (const end of ['json', 'answer']) fs.rmSync(path.join(ITEMS, `${id}.${end}`), { force: true });
 }
 
-export function removeFinished(sessionId: string): void {
-  for (const item of readItems()) if (item.type === 'finished' && item.sessionId === sessionId) removeItem(item.id);
+export function removeFinished(sessionId: string, id?: string): void {
+  for (const item of readItems()) {
+    if (item.type === 'finished' && item.sessionId === sessionId && (!id || item.id === id)) removeItem(item.id);
+  }
+}
+
+/** A passive handoff must never replace an explicit answer, including one from another window. */
+function release(id: string, signal: { type: 'seen' | 'reveal' | 'dismiss' }): void {
+  try {
+    fs.writeFileSync(path.join(ITEMS, `${id}.answer`), JSON.stringify(signal), { flag: 'wx', mode: 0o600 });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+  }
 }
 
 /** Codex shows its own prompt only after the hook ends, so end it when the user gets there. */
 export function letCodexAsk(shouldEnd: (item: Item) => boolean): void {
   for (const item of readItems()) {
-    if (item.type !== 'finished' && item.held && shouldEnd(item)) writeAtomically(path.join(ITEMS, `${item.id}.answer`), { type: 'seen' });
+    if (item.type !== 'finished' && item.held && shouldEnd(item)) release(item.id, { type: 'seen' });
   }
 }
 
@@ -242,14 +254,14 @@ export class Reporter {
     if (message.type === 'connected') this.reset();
     else if (message.type === 'quit' || message.type === 'closed') this.close();
     if (!('host' in message) || message.host !== HOST) return;
-    if (message.type === 'reveal') removeFinished(message.sessionId);
     if (!message.id) return;
     const item = readJson<Item>(path.join(ITEMS, `${path.basename(message.id)}.json`));
     if (!item) return;
     const held = item.type !== 'finished' && item.held;
     const openOnly = item.type !== 'finished' && item.openOnly;
-    if (item.type === 'finished' || (openOnly && message.type === 'dismiss')) removeItem(item.id);
-    else if (held || message.type === 'answer' || message.type === 'decision') writeAtomically(path.join(ITEMS, `${item.id}.answer`), message);
+    if (message.type === 'dismiss' && (item.type === 'finished' || openOnly)) removeItem(item.id);
+    else if (message.type === 'answer' || message.type === 'decision') writeAtomically(path.join(ITEMS, `${item.id}.answer`), message);
+    else if (held) release(item.id, message);
   }
 
   close(): void {

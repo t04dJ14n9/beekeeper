@@ -11,7 +11,7 @@ const OUT = path.join(import.meta.dirname, '..', 'extension-host', 'out');
 const WINDOWS = process.platform === 'win32';
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'beekeeper-')));
 process.env.HOME = process.env.USERPROFILE = root; // nothing here may touch the real one
-const { HOST, Reporter } = createRequire(import.meta.url)(path.join(OUT, 'core.js'));
+const { HOST, Reporter, ITEMS, letCodexAsk, removeItem } = createRequire(import.meta.url)(path.join(OUT, 'core.js'));
 const children = [];
 const timers = [];
 after(() => {
@@ -131,6 +131,10 @@ test('adding the hooks keeps the rest of the settings, and a second time changes
   assert.match(settings.hooks.PermissionRequest[0].hooks[0].command, /\.beekeeper\/hook/);
   assert.ok(fs.existsSync(`${files[0]}.beekeeper-backup`));
   assert.equal(home.install('check').stdout, '');
+  assert.match(settings.hooks.Interrupt[0].hooks[0].command, /\.beekeeper\/hook/);
+  const codex = JSON.parse(fs.readFileSync(files[1], 'utf8')).hooks;
+  assert.equal(codex.PreToolUse[0].matcher, '^request_user_input(_async)?$');
+  assert.equal(codex.PostToolUse[0].matcher, '^request_user_input$');
   home.install('add');
   assert.equal(fs.readFileSync(files[0], 'utf8'), text);
   assert.doesNotMatch(fs.readFileSync(`${files[0]}.beekeeper-backup`, 'utf8'), /\.beekeeper/); // still the original
@@ -424,6 +428,26 @@ test('the card of a finished Codex session shows the request without what its ap
   assert.deepEqual(home.items().map((card) => [card.prompt, card.text]), [['Go on', 'Interrupted.']]);
 });
 
+test('a VS Code turn keeps its submission time through Stop and ignores a previous turn', { skip: WINDOWS }, async () => {
+  const home = new Home().ready();
+  const transcript = home.file('transcript.jsonl');
+  const start = Date.now() - 500;
+  const line = (type, turn_id) => JSON.stringify({ timestamp: new Date(start).toISOString(), type: 'event_msg', payload: { type, turn_id } }) + '\n';
+  home.write(transcript, JSON.stringify({ payload: { source: 'vscode', originator: 'codex_vscode' } }) + '\n'
+    + line('task_started', 'old') + line('task_complete', 'old') + line('task_started', 'current'));
+  const send = (event, more) => home.hook({ hook_event_name: event, transcript_path: transcript, ...more }, { as: '/opt/codex', argument: 'codex' }).done;
+  const session = () => JSON.parse(fs.readFileSync(home.file('.beekeeper', 'agents', 's1.json'), 'utf8'));
+  await send('UserPromptSubmit', { prompt: 'Go', turn_id: 'current' });
+  assert.equal(session().turnStartedAt, start);
+  await send('Stop', { last_assistant_message: 'Done' });
+  assert.equal(session().turnStartedAt, start);
+  await send('UserPromptSubmit', { prompt: 'Next', turn_id: 'next' });
+  assert.equal(session().turnStartedAt, undefined);
+  fs.appendFileSync(transcript, line('task_complete', 'current') + '{"partial"');
+  await send('UserPromptSubmit', { prompt: 'Another' });
+  assert.equal(session().turnStartedAt, undefined);
+});
+
 test('a thread of the shared process of Codex belongs to the terminal that shows it', { skip: WINDOWS, timeout: 60_000 }, async () => {
   const home = new Home().ready();
   const transcript = home.file('transcript.jsonl');
@@ -506,6 +530,22 @@ test('a question of Codex has a card until it is answered', { skip: WINDOWS }, a
   assert.deepEqual(cards(), ['question']);
   await send('PostToolUse', { tool_name: 'request_user_input' });
   assert.deepEqual(cards(), []);
+});
+
+test('releasing a held prompt cannot overwrite an explicit answer, in either order', () => {
+  const reporter = new Reporter(async () => true);
+  const card = { type: 'permission', host: HOST, id: 'race', sessionId: 'demo', held: true, time: Date.now() };
+  const decision = { type: 'decision', host: HOST, id: card.id, allow: false };
+  for (const first of [true, false]) {
+    fs.writeFileSync(path.join(ITEMS, 'race.json'), JSON.stringify(card));
+    if (first) letCodexAsk(() => true);
+    reporter.receive(decision);
+    letCodexAsk(() => true);
+    reporter.receive({ type: 'seen', host: HOST, id: card.id });
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(ITEMS, 'race.answer'))), decision);
+    removeItem(card.id);
+  }
+  reporter.close();
 });
 
 test('when the widget leaves, Codex asks by itself and a card still leads there', { skip: WINDOWS }, async () => {

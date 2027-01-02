@@ -13,12 +13,13 @@ const run = promisify(execFile);
 const parents = new Map<number, Promise<number[]>>(); // process -> itself and its parents, which never change
 const ttys = new Map<number, Promise<string>>(); // shell -> the device of its terminal, which never changes either
 const newChats = new WeakMap<vscode.Tab, string>(); // tab of Codex that was opened without a thread -> the one started in it. Its address never tells
-const inTab = new Set<string>(); // chats seen in a tab, which another tab can hide
+const tabPrompts = new Map<string, number | null>(); // null while a tab exists, then the last prompt before it disappeared
 const tellFocus = new Set<number>(); // tmux clients seen without the focus. The others may always claim to have it
 
 let reporter: core.Reporter;
 let editorUsedAt = 0;
 let terminalUsedAt = 0;
+let startedAt = 0;
 let shown: string[] = []; // on screen here when this window last had the focus. Behind another program it still shows them
 let viewing: string | undefined; // what was last reported
 
@@ -32,7 +33,26 @@ export function activate(context: vscode.ExtensionContext): void {
   });
   writeScripts();
 
-  const timer = setInterval(update, 500);
+  startedAt = Date.now();
+  let updating = false;
+  let pending = false;
+  const refresh = async () => {
+    if (updating) return;
+    updating = true;
+    try {
+      await update();
+    } finally {
+      updating = false;
+      if (pending) { pending = false; void refresh(); }
+    }
+  };
+  const timer = setInterval(refresh, 500);
+  const inTerminal = () => {
+    terminalUsedAt = Date.now();
+    // A result can arrive through another window before the next poll.
+    if (updating) pending = true;
+    else void refresh();
+  };
   const inEditor = (event: vscode.TextEditorSelectionChangeEvent) => {
     if (event.kind !== vscode.TextEditorSelectionChangeKind.Command) editorUsedAt = Date.now();
   };
@@ -51,8 +71,8 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.window.onDidChangeTextEditorSelection(inEditor),
     tabGroups.onDidChangeTabs(inTabs),
     tabGroups.onDidChangeTabGroups(inTabs),
-    vscode.window.onDidChangeActiveTerminal(() => (terminalUsedAt = Date.now())),
-    vscode.window.onDidOpenTerminal(() => (terminalUsedAt = Date.now())),
+    vscode.window.onDidChangeActiveTerminal(inTerminal),
+    vscode.window.onDidOpenTerminal(inTerminal),
     // No terminal of this window has the focus now, so this is when tmux clients show that they can tell.
     vscode.window.onDidChangeWindowState(({ focused }) => focused || setTimeout(tmuxClients, 500)),
   );
@@ -63,63 +83,86 @@ export function deactivate(): void {
 }
 
 async function update(): Promise<void> {
-  await reporter.tick();
-  const { focused } = vscode.window.state;
-  const found = await sessionsOnScreen();
-  // tmux may tell of the lost focus before VS Code does, so `found` counts only if the window kept it all along.
-  const onScreen = focused && vscode.window.state.focused ? (shown = found) : [];
-  await letCodexAsk(onScreen);
-  for (const id of onScreen) core.removeFinished(id);
-  const now = JSON.stringify([onScreen, shown]);
-  if (now === viewing) return;
-  if (await reporter.send({ type: 'viewing', host: core.HOST, sessionId: onScreen[0] ?? null, sessionIds: onScreen, shown })) viewing = now;
-}
-
-/** The Codex panel may show any of its threads, so being in its window is enough to stop holding their prompts. */
-async function letCodexAsk(onScreen: string[]): Promise<void> {
-  if (!vscode.window.state.focused) return;
-  const here = [...onScreen, ...(await chatsHere(core.readSessions())).filter((s) => s.app === 'vscode').map((s) => s.sessionId)];
-  core.letCodexAsk((item) => here.includes(item.sessionId));
+  try {
+    const { focused } = vscode.window.state;
+    const found = focused ? await sessionsOnScreen() : undefined;
+    // tmux may tell of lost focus before VS Code does. Keep only a view observed while focused.
+    const current = vscode.window.state.focused ? found : undefined;
+    const onScreen = current?.ids ?? [];
+    const sidebar = current?.sidebar;
+    if (current) shown = onScreen;
+    if (onScreen.length) {
+      core.letCodexAsk((item) => onScreen.includes(item.sessionId));
+      for (const id of onScreen) core.removeFinished(id);
+    }
+    const now = JSON.stringify([onScreen, shown, sidebar]);
+    if (now === viewing) return;
+    if (await reporter.send({ type: 'viewing', host: core.HOST, sessionId: onScreen[0] ?? null, sessionIds: onScreen, shown, sidebar })) viewing = now;
+  } finally {
+    // On the first poll tell the widget what is visible before delivering any cards.
+    await reporter.tick();
+  }
 }
 
 function receive(message: ToHost): Promise<unknown> | undefined {
   if (message.type === 'connected') viewing = undefined;
   reporter.receive(message);
   if (message.type === 'reveal' && message.host === core.HOST) {
-    const { host, sessionId, attach, session } = message;
-    return reveal(sessionId, attach, session).then((found) => found || reporter.send({ type: 'not here', host, sessionId }));
+    const { host, sessionId, id, attach, session } = message;
+    return reveal(sessionId, attach, session).catch(() => false).then((found) => {
+      if (!found) return reporter.send({ type: 'not here', host, sessionId });
+      // Another result could have arrived while we were opening this one.
+      if (id) core.removeFinished(sessionId, id);
+    });
   }
 }
 
-/** The sessions in the panels and tabs that Claude and Codex have in this window, the one prompted last first. */
-async function chatsHere(sessions: Session[]): Promise<Session[]> {
-  const chats: Session[] = [];
-  for (const s of sessions) if ((s.entrypoint === 'claude-vscode' || s.app === 'vscode') && (await parentsOf(s.pid)).includes(process.pid)) chats.push(s);
-  return chats.sort((a, b) => core.promptedAt(b.sessionId) - core.promptedAt(a.sessionId));
+/** A tab opened for a new chat keeps its initial URI even after Codex assigns the thread. */
+function codexThread(tab: vscode.Tab): string | undefined {
+  const { input } = tab;
+  if (!(input instanceof vscode.TabInputCustom) || input.uri.scheme !== 'openai-codex') return;
+  const path = input.uri.path;
+  return path.startsWith('/local/') ? path.slice('/local/'.length) : newChats.get(tab);
 }
 
-/** The sessions that the user can see in this window, as far as VS Code tells. */
-async function sessionsOnScreen(): Promise<string[]> {
-  if (!vscode.window.state.focused) return [];
+/** Confirm visible tabs by their own identity. A previous prompt alone cannot identify a visible tab. */
+async function sessionsOnScreen(): Promise<{ ids: string[]; sidebar?: string }> {
   const sessions = core.readSessions();
-  const chats = await chatsHere(sessions);
+  const chats: Session[] = [];
+  const prompts = new Map<string, number>();
+  for (const s of sessions) {
+    if (s.entrypoint !== 'claude-vscode' && s.app !== 'vscode') continue;
+    if (!(await parentsOf(s.pid)).includes(process.pid)) continue;
+    chats.push(s);
+    prompts.set(s.sessionId, s.turnStartedAt ?? core.promptedAt(s.sessionId));
+  }
   const { all, activeTabGroup } = vscode.window.tabGroups;
-  const found = new Set<string | undefined>();
-
-  // Editors side by side show a tab each.
-  for (const { activeTab } of all) {
-    const input = activeTab?.input;
+  const found = new Set<string>();
+  const claude = chats.filter((s) => s.entrypoint === 'claude-vscode');
+  const thread = (tab: vscode.Tab) => {
+    const { input } = tab;
     if (input instanceof vscode.TabInputWebview && /claude/i.test(input.viewType)) {
-      const claude = chats.filter((s) => s.entrypoint);
-      const title = activeTab!.label.replace(/(…|\.\.\.)$/, '');
-      found.add((claude.find(({ name }) => title && name?.startsWith(title)) ?? claude[0])?.sessionId);
+      const title = tab.label.replace(/(…|\.\.\.)$/, '');
+      const matches = claude.filter(({ name }) => title && (title === tab.label ? name === title : name?.startsWith(title)));
+      if (matches.length === 1) return matches[0].sessionId;
     }
-    if (input instanceof vscode.TabInputCustom && input.uri.scheme === 'openai-codex') {
-      found.add(sessions.find((s) => input.uri.path === `/local/${s.sessionId}`)?.sessionId ?? newChats.get(activeTab!));
+    const id = codexThread(tab);
+    return id && sessions.some((s) => s.sessionId === id) ? id : undefined;
+  };
+  // A prompt could arrive just before a tab disappeared between polls.
+  for (const [id, last] of tabPrompts) {
+    if (!prompts.has(id)) tabPrompts.delete(id);
+    else if (last === null) tabPrompts.set(id, prompts.get(id)!);
+  }
+  // A tab may have been restored in the background or hidden between two polls.
+  for (const { activeTab, tabs } of all) {
+    for (const tab of tabs ?? (activeTab ? [activeTab] : [])) {
+      const id = thread(tab);
+      if (!id) continue;
+      if (tab === activeTab) found.add(id);
+      if (prompts.has(id)) tabPrompts.set(id, null);
     }
   }
-
-  for (const id of found) if (id) inTab.add(id);
 
   const terminal = vscode.window.activeTerminal;
   const { session, client, shell } = terminal ? await sessionIn(terminal, sessions) : {};
@@ -132,21 +175,23 @@ async function sessionsOnScreen(): Promise<string[]> {
     if (client && tellFocus.has(client.pid) ? client.focused : used) found.add(session.sessionId);
   }
 
-  // VS Code does not tell what the side bar shows. The chat prompted last stays there while the user is in an editor, but
-  // a terminal may be in the same side bar and take its place.
-  const [chat] = chats;
-  const promptedAt = chat ? core.promptedAt(chat.sessionId) : 0;
-  if (chat && promptedAt > Math.max(terminalUsedAt, input) && (promptedAt > editorUsedAt || !inTab.has(chat.sessionId))) {
-    found.add(chat.sessionId);
+  // VS Code cannot confirm the side bar. A prompt in this window is only a hint, even after an editor click.
+  const chat = chats.sort((a, b) => prompts.get(b.sessionId)! - prompts.get(a.sessionId)!)[0];
+  const promptedAt = chat ? prompts.get(chat.sessionId)! : 0;
+  let sidebar: string | undefined;
+  const inTab = chat && tabPrompts.get(chat.sessionId);
+  if (chat && inTab !== null && promptedAt > Math.max(startedAt, terminalUsedAt, input, inTab ?? 0)) {
     const { activeTab } = activeTabGroup;
     const isNew = activeTab?.input instanceof vscode.TabInputCustom && activeTab.input.uri.scheme === 'openai-codex' && !activeTab.input.uri.path.startsWith('/local/');
     if (isNew && promptedAt > editorUsedAt && chat.app === 'vscode' && !newChats.has(activeTab)) {
       newChats.set(activeTab, chat.sessionId);
-      inTab.add(chat.sessionId);
+      tabPrompts.set(chat.sessionId, null);
+      found.add(chat.sessionId);
+    } else {
+      sidebar = chat.sessionId;
     }
   }
-  found.delete(undefined);
-  return [...found] as string[];
+  return { ids: [...found], sidebar };
 }
 
 /** VS Code never answers for a restored terminal whose process is gone. */
@@ -180,12 +225,12 @@ async function reveal(sessionId: string, attach = false, closed?: Resumable): Pr
 
   if (session.entrypoint === 'claude-vscode') return chain.includes(process.pid) ? showChat(sessionId) : again();
   /** Codex may run all threads in one process of its own, which tells nothing about their windows. */
-  const showThreadAnywhere = async () => attach && hasCodex() && (!(await mine(sessionId, session.cwd)) || showThread(sessionId));
+  const showThreadAnywhere = async () => attach && hasCodex() && (await mine(sessionId, session.cwd)) && showThread(sessionId);
   if (session.app === 'vscode' && !codexTerminal) {
-    for (const { input, group } of vscode.window.tabGroups.all.flatMap(({ tabs }) => tabs)) {
-      if (!(input instanceof vscode.TabInputCustom) || input.uri.scheme !== 'openai-codex' || input.uri.path !== `/local/${sessionId}`) continue;
+    for (const tab of vscode.window.tabGroups.all.flatMap(({ tabs }) => tabs)) {
+      if (codexThread(tab) !== sessionId || !(tab.input instanceof vscode.TabInputCustom)) continue;
       await focusWindow();
-      await vscode.commands.executeCommand('vscode.openWith', input.uri, 'chatgpt.conversationEditor', group.viewColumn);
+      await vscode.commands.executeCommand('vscode.openWith', tab.input.uri, 'chatgpt.conversationEditor', tab.group.viewColumn);
       return true;
     }
     return chain.includes(process.pid) ? showThread(sessionId) : showThreadAnywhere();
@@ -206,7 +251,10 @@ async function reveal(sessionId: string, attach = false, closed?: Resumable): Pr
   };
   const places = (await tmux('list-panes', '-a', '-F', '#{pane_pid} #{pane_id} #{window_id} #{session_name}'))
     .filter(([pid]) => chain.includes(Number(pid)));
-  if (!places.length) return (await show(chain)) || (session.agent === 'codex' && (await showThreadAnywhere())) || again();
+  if (!places.length) {
+    if (await show(chain)) return true;
+    return session.agent === 'codex' && hasCodex() ? showThreadAnywhere() : again();
+  }
 
   // Use a client that already shows this session's group. Never take over one that shows something else.
   const [, pane, window, name] = places[0];
@@ -219,9 +267,9 @@ async function reveal(sessionId: string, attach = false, closed?: Resumable): Pr
   }
   // No client, or only ones elsewhere: one window attaches a new terminal.
   if (clients.length && !attach) return false; // another window may have it
-  if (!(await mine(sessionId, session.cwd))) return true; // another window does it
+  if (!(await mine(sessionId, session.cwd))) return false; // only the winner can confirm it opened
   await focusWindow();
-  const terminal = vscode.window.createTerminal({ name, shellPath: 'tmux', shellArgs: ['attach', '-t', `=${name}:${window}`] });
+  const terminal = vscode.window.createTerminal({ name, shellPath: 'tmux', shellArgs: ['attach', '-t', `=${name}:${window}.${pane}`] });
   terminal.show();
   return true;
 }
@@ -251,14 +299,13 @@ async function showThread(sessionId: string): Promise<boolean> {
   // VS Code hands a link to its active window, so wait until that is this one.
   for (let i = 0; i < 40 && !vscode.window.state.focused; i++) await new Promise((resolve) => setTimeout(resolve, 50));
   // Undocumented: the path the Codex extension gives a thread, both in its tabs and in links to its side panel.
-  await vscode.env.openExternal(vscode.Uri.from({ scheme: vscode.env.uriScheme, authority: 'openai.chatgpt', path: `/local/${sessionId}` }));
-  return true;
+  return vscode.env.openExternal(vscode.Uri.from({ scheme: vscode.env.uriScheme, authority: 'openai.chatgpt', path: `/local/${sessionId}` }));
 }
 
 /** Continues a session whose window is closed or out of reach, where it was: in the extension of its agent or in a terminal. */
 async function resume(sessionId: string, { cwd, agent, app, entrypoint }: Resumable): Promise<boolean> {
   if (!cwd || !fs.existsSync(cwd) || !/^[\w-]+$/.test(sessionId)) return false; // the id goes into a command
-  if (!(await mine(sessionId, cwd))) return true; // another window does it
+  if (!(await mine(sessionId, cwd))) return false; // another window tries it
   if (app === 'vscode' && hasCodex()) return showThread(sessionId);
   // The extension finds only the sessions of the folder that is open.
   if (entrypoint === 'claude-vscode' && hasProject(cwd) && vscode.extensions.getExtension('anthropic.claude-code')) return showChat(sessionId);

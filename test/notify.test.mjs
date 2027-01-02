@@ -92,6 +92,7 @@ test('a request shows in VS Code without links that run commands, one for each s
   const [, name, args] = shown[3].title.match(/\(command:([\w.]+)\?(\S+) "/);
   commands[name](...JSON.parse(decodeURIComponent(args)));
   await until(() => !shown[3].open);
+  assert.equal((await next('dismissed')).key, JSON.stringify(['PC (WSL)', 's']));
 
   // The status bar, and the list that it opens.
   const session = (sessionId, status) => ({ host: 'elsewhere', sessionId, title: `Session ${sessionId}`, from: 'demo · elsewhere', status });

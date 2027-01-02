@@ -47,7 +47,8 @@ export type HostMessage =
   | { type: 'open'; host: string; ids: string[] }
   | { type: 'withdraw'; host: string; id: string }
   | { type: 'sessions'; host: string; sessions: SessionReport[] }
-  | { type: 'viewing'; host: string; sessionId: string | null; sessionIds?: string[]; shown?: string[] } // all of them, the first one also alone, for a widget before 0.15.8. `shown` stays while another program is in front
+  // A possible sidebar quiets only a completion. It never counts as proof that the user saw the chat.
+  | { type: 'viewing'; host: string; sessionId: string | null; sessionIds?: string[]; shown?: string[]; sidebar?: string } // all of them, the first one also alone, for a widget before 0.15.8. `shown` stays while another program is in front
   | { type: 'alive' } // now and then, to find out whether the widget can still be reached
   | { type: 'not here'; host: string; sessionId: string }; // in reply to `reveal`: this window does not show that session
 
@@ -60,6 +61,7 @@ export type ToWidget =
   | { type: 'local'; host: string }
   | { type: 'show' } // open the list of sessions
   | { type: 'clicked'; host: string; id?: string; sessionId: string; title: string } // Open, on the notification of a `notify`
+  | { type: 'dismissed'; key: string } // user closed the VS Code notification, so don't transfer it when the window closes
   | { type: 'hold'; hold: boolean };
 
 /** A session as VS Code lists it. */

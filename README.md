@@ -8,12 +8,12 @@
 
 ## Features
 
-- **Notified in VS Code.** A session that finishes, stops or asks for something shows as a VS Code notification. Click **Open** to go to its terminal, tmux pane or chat, in whichever window it is. Each session shows only its latest news.
+- **Notified in VS Code.** A session that finishes, stops or asks for something shows as a VS Code notification. Click **Open** to go to its terminal, tmux pane or chat, in whichever window it is. An unanswered request takes priority over a completion from the same session.
 - **Every session in the status bar.** `2/5` there means that two of five have something for you. Click it for the list, those that need you first, and pick one to go straight to it: Claude Code and Codex in terminals, tmux or their extensions, and Cursor CLI, on this computer and on your SSH hosts. If its window or terminal is closed, Beekeeper opens it again and resumes the session in its extension or terminal. A session is active for 5 hours after it last did something, then idle. After 24 hours it is left out until it does something again.
 - **Answers in place.** **Beekeeper: Show Sessions** opens a small window where you allow, deny or pick an option, without leaving what you are doing.
 - **Quiet.** No icon, no sound, and the list never opens by itself.
 
-Beekeeper tries not to notify you of a session you are already looking at. This is best effort: VS Code does not always tell what is on screen, so now and then you get one anyway. In tmux, `set -s focus-events on` in `~/.tmux.conf` helps. Attach again after you add it.
+Beekeeper tries to stay quiet for the chat, terminal or tmux pane you’re watching, including `cursor-agent` in a VS Code terminal. This is best effort. If a chat may be in the side bar, Beekeeper keeps its result in the list and still alerts you to requests. If you leave a visible request unanswered and switch away, it alerts you then. In tmux, `set -s focus-events on` in `~/.tmux.conf` helps. Attach again after you add it.
 
 ## Settings
 

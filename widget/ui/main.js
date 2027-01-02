@@ -14,7 +14,7 @@ let size = JSON.parse(localStorage.size ?? 'null') ?? { width: WIDTH };
 let drag; // while the user resizes the panel
 let configured = false;
 let rangAt = -Infinity;
-const cards = new Map(); // key -> { message, element }
+const cards = new Map(); // key -> { message, element, sources }
 const seen = new Set(); // every VS Code window reports the same events
 const reports = new Map(); // connection -> { host, sessions }, every live session there
 const panel = document.getElementById('panel');
@@ -24,12 +24,13 @@ const sessionList = document.getElementById('sessions');
 const notice = document.getElementById('notice');
 let localHost; // this PC, once its own reporter has connected
 let expanded = false; // opened by the user, so it stays when nothing is left to answer or read
-const notified = new Map(); // session -> the card that its notification tells of, or the session itself without a card
+const notified = new Map(); // session -> { key, connection, message }, for withdrawal and handoff
 let notifying = Promise.resolve(); // the system takes notifications and takes them back in the order that we ask
 const waits = new Map(); // session that waits for the user -> the timer of its notification, if it had no card
 const viewing = new Map(); // VS Code window's connection -> the sessions on screen there
 const shown = new Map(); // the same, but also while another program is in front of that window
-const windows = new Set(); // connections of the VS Code windows that can show a notification, the last one used at the end
+const sidebars = new Map(); // a guess only quiets the result, never a request
+let windows = new Set(); // connections of the VS Code windows that can show a notification, the last one used at the end
 const known = new Map(JSON.parse(localStorage.known ?? '[]')); // every session of the last day, also when it or its window is closed
 const folders = JSON.parse(localStorage.folders ?? '{}'); // host -> the folder of its last VS Code window
 const opened = new Map(); // VS Code window's connection -> its folder
@@ -65,7 +66,8 @@ function receive(message) {
     const wasSilent = !config.sound;
     for (const name of Object.keys(config)) config[name] = message[name] ?? config[name];
     localStorage.config = JSON.stringify(config);
-    if (message.notifications) windows.add(message.connection); // older extensions can't show any
+    // A newly connected window may be in the background. Only a focus event promotes it.
+    if (message.notifications && !windows.has(message.connection)) windows = new Set([message.connection, ...windows]);
     listed = undefined; // a new window has no list yet
     if (message.folder) opened.set(message.connection, message.folder);
     if (configured && wasSilent) ring(true); // lets the user hear what they just turned on
@@ -79,8 +81,20 @@ function receive(message) {
       reports.delete(message.connection);
       windows.delete(message.connection);
       opened.delete(message.connection);
+      for (const { sources } of cards.values()) sources.delete(message.connection);
     }
     look(message);
+    if (message.type === 'disconnected') {
+      for (const [session, notice] of notified) {
+        if (notice.connection !== message.connection) continue;
+        if (notice.message.stays && hasReport(notice.message.host)) deliver(session, notice);
+        else notified.delete(session);
+      }
+    }
+    return;
+  }
+  if (message.type === 'dismissed') {
+    if (notified.get(message.key)?.connection === message.connection) notified.delete(message.key);
     return;
   }
   if (message.type === 'focused') {
@@ -98,7 +112,18 @@ function receive(message) {
     return;
   }
   if (message.type === 'open') {
-    for (const [key, { message: { host, id } }] of cards) if (host === message.host && !message.ids.includes(id)) remove(key);
+    // An older snapshot from a new window cannot invalidate another live reporter's card.
+    for (const [key, { message: { host, id }, sources }] of cards) {
+      if (host !== message.host) continue;
+      if (message.ids.includes(id)) sources.add(message.connection);
+      else {
+        sources.delete(message.connection);
+        if (!sources.size) {
+          remove(key);
+          seen.delete(key); // a snapshot is weaker than an explicit withdrawal
+        }
+      }
+    }
     return;
   }
   if (message.type === 'local') {
@@ -110,7 +135,8 @@ function receive(message) {
     return;
   }
   if (message.type === 'clicked') { // the card may be settled at the same moment
-    if (cards.has(keyOf(message))) openSession(keyOf(message));
+    const key = message.id ? keyOf(message) : [...cards].find(([, c]) => sessionOf(c.message) === sessionOf(message))?.[0];
+    if (cards.has(key)) openSession(key);
     else goTo({ ...message, name: message.title });
     return;
   }
@@ -125,7 +151,11 @@ function receive(message) {
     return;
   }
   const build = { finished, question, permission }[message.type];
-  if (!build || seen.has(key)) return;
+  if (!build) return;
+  if (seen.has(key)) {
+    cards.get(key)?.sources.add(message.connection);
+    return;
+  }
   seen.add(key);
   if (message.type === 'finished') {
     if (onScreen(message)) return;
@@ -138,14 +168,28 @@ function receive(message) {
   // The queue: whatever blocks an agent first, then finished sessions, oldest first.
   const firstFinished = [...cards.values()].find((c) => c.message.type === 'finished');
   list.insertBefore(element, message.type === 'finished' ? null : (firstFinished?.element ?? null));
-  cards.set(key, { message, element });
+  cards.set(key, { message, element, sources: new Set([message.connection]) });
   update();
   if (onScreen(message)) return;
-  ring(message.type !== 'finished');
-  // VS Code would show it in the very window that shows the session.
-  if (message.type === 'finished' && config.notifications === 'vscode' && shown.get([...windows].at(-1))?.includes(sessionOf(message))) return;
+  if (message.type === 'finished') {
+    const session = sessionOf(message);
+    if (hasRequest(session) || notified.get(session)?.message.stays) return;
+    // A second reporter can send the result before the active window reports a terminal switch.
+    // Give that window one poll to correct the hint. Never replay an old result on a later switch.
+    const inSidebar = () => [...sidebars.values()].includes(session);
+    const tell = () => {
+      if (cards.get(key)?.message !== message || onScreen(message) || inSidebar()) return;
+      if (hasRequest(session) || notified.get(session)?.message.stays) return;
+      if (config.notifications === 'vscode' && shown.get([...windows].at(-1))?.includes(session)) return;
+      ring(false);
+      announce(key);
+    };
+    if (inSidebar()) setTimeout(tell, 750);
+    else tell();
+    return;
+  }
+  ring(true);
   announce(key);
-  if (message.type === 'finished') return;
   // Not while the user reads there: Allow would come to where another line was.
   if (!hidden && !panel.matches(':hover, .hover')) open().then(() => element.scrollIntoView({ block: 'nearest' }));
 }
@@ -161,15 +205,23 @@ async function announce(key) {
 function notify(key, { host, id, sessionId }, texts, stays) {
   const session = sessionOf({ host, sessionId });
   unnotify(session);
-  notified.set(session, key);
-  const connection = [...windows].at(-1); // none while VS Code is closed, so then the system tells
-  if (config.notifications !== 'vscode' || connection === undefined) return inOrder('notify', { key: session, ...texts });
-  return invoke('send_to', { connection, message: { type: 'notify', host, id, sessionId, ...texts, stays } });
+  const notice = { key, message: { type: 'notify', host, id, sessionId, ...texts, stays } };
+  notified.set(session, notice);
+  return deliver(session, notice);
+}
+
+function deliver(session, notice) {
+  notice.connection = config.notifications === 'vscode' ? [...windows].at(-1) : undefined;
+  if (notice.connection === undefined) {
+    const { title, subtitle, body } = notice.message;
+    return inOrder('notify', { key: session, title, subtitle, body });
+  }
+  return invoke('send_to', { connection: notice.connection, message: notice.message });
 }
 
 /** Takes back the notification of a session, if it still tells of `key`. */
-function unnotify(session, key = notified.get(session)) {
-  if (!notified.has(session) || notified.get(session) !== key) return;
+function unnotify(session, key = notified.get(session)?.key) {
+  if (!notified.has(session) || notified.get(session).key !== key) return;
   notified.delete(session);
   inOrder('unnotify', { key: session });
   const [host, sessionId] = JSON.parse(session);
@@ -187,15 +239,17 @@ const hasRequest = (session) => [...cards.values()].some(({ message }) => messag
 function tellWaiting() {
   const all = liveSessions();
   for (const [key, timer] of waits) {
-    if (all.get(key)?.status === 'waiting') continue;
+    const session = all.get(key);
+    if (session?.status === 'waiting' && !onScreen(session)) continue;
     clearTimeout(timer);
     waits.delete(key);
     unnotify(key, key);
   }
   for (const [key, session] of all) {
-    if (session.status !== 'waiting' || waits.has(key)) continue;
+    if (session.status !== 'waiting' || onScreen(session) || waits.has(key)) continue;
     waits.set(key, hasRequest(key) ? undefined : setTimeout(() => {
-      if (hasRequest(key) || onScreen(session)) return;
+      const session = liveSessions().get(key);
+      if (session?.status !== 'waiting' || hasRequest(key) || onScreen(session)) return;
       ring(true);
       notify(key, session, { title: session.name, subtitle: from(session), body: 'Waiting for you' }, true);
     }, 2000));
@@ -218,8 +272,13 @@ function ring(waiting) {
 }
 
 // Seeing a session takes its result out of the queue. Its question only hides, until you look away.
-function look({ type, connection, host, sessionId, sessionIds = sessionId ? [sessionId] : [], shown: ids = sessionIds }) {
-  const hidden = [...cards].filter(([, { message }]) => onScreen(message));
+function look({ type, connection, host, sessionId, sessionIds = sessionId ? [sessionId] : [], shown: ids = sessionIds, sidebar }) {
+  const hidden = new Map();
+  for (const [key, { message }] of cards) {
+    if (message.type !== 'finished' && onScreen(message)) hidden.set(sessionOf(message), key);
+  }
+  if (sidebar) sidebars.set(connection, sessionOf({ host, sessionId: sidebar }));
+  else sidebars.delete(connection);
   if (type === 'viewing') viewing.set(connection, sessionIds.map((id) => sessionOf({ host, sessionId: id })));
   else viewing.delete(connection);
   if (type === 'viewing') shown.set(connection, ids.map((id) => sessionOf({ host, sessionId: id })));
@@ -227,10 +286,14 @@ function look({ type, connection, host, sessionId, sessionIds = sessionId ? [ses
   for (const [key, { message }] of cards) {
     if (message.type === 'finished' && onScreen(message)) reply(key, { type: 'dismiss' }); // seen
     else if (onScreen(message)) unnotify(sessionOf(message));
+    else if (message.type === 'finished' && sidebars.get(connection) === sessionOf(message)) unnotify(sessionOf(message), key);
   }
-  for (const key of waits.keys()) if ([...viewing.values()].flat().includes(key)) unnotify(key);
+  tellWaiting();
   update();
-  for (const [key, { message }] of hidden) if (cards.has(key) && !onScreen(message)) announce(key);
+  for (const key of hidden.values()) {
+    const { message } = cards.get(key);
+    if (hasReport(message.host) && !onScreen(message)) announce(key);
+  }
 }
 
 function card(key, message, content) {
@@ -266,7 +329,8 @@ function openSession(key) {
   const { message } = cards.get(key);
   if (!hasReport(message.host)) return goTo({ ...message, name: message.title });
   openInApp({ ...message, name: message.title });
-  reply(key, { type: 'reveal' }, message.type !== 'finished');
+  // A socket write only started the search. Keep the card until its host confirms or it is viewed.
+  reply(key, { type: 'reveal' }, true);
 }
 
 /** Goes to a session that has no card. */
@@ -300,7 +364,7 @@ function attach() {
   const { cwd, agent, app, entrypoint } = known.get(wanted.session) ?? {};
   wanted.attach = true;
   wanted.without = new Set(['terminal']);
-  invoke('send', { message: { type: 'reveal', host, sessionId, attach: true, session: { cwd, agent, app, entrypoint } } });
+  invoke('send', { message: { type: 'reveal', host, sessionId, id: wanted.id, attach: true, session: { cwd, agent, app, entrypoint } } });
 }
 
 /** Opens a VS Code window on the computer of the wanted session. Once it reports, `remember` goes on. */
@@ -313,13 +377,17 @@ function openWindow({ host }) {
 }
 
 // What VS Code cannot open: threads of the Codex desktop app, and this PC's plain terminals.
-function openInApp({ host, sessionId, name }) {
+function openInApp({ host, sessionId, name, id }) {
   const session = [...reports.values()].filter((r) => r.host === host).flatMap((r) => r.sessions)
     .find((s) => s.sessionId === sessionId && s.pid); // a window with an older extension reports no process
-  wanted = { session: sessionOf({ host, sessionId }), name, without: new Set(session ? [] : ['terminal']) };
+  wanted = { session: sessionOf({ host, sessionId }), name, id, without: new Set(session ? [] : ['terminal']) };
   if ((session ?? known.get(wanted.session))?.app === 'desktop') invoke('open_codex_thread', { id: sessionId });
   else if (session && host === localHost) {
-    invoke('raise_terminal', { process: session.pid, name: session.name }).then((raised) => raised || notHere({ host, sessionId }, 'terminal'));
+    invoke('raise_terminal', { process: session.pid, name: session.name }).then((raised) => {
+      if (!raised) return notHere({ host, sessionId }, 'terminal');
+      const key = keyOf({ host, id });
+      if (cards.get(key)?.message.type === 'finished') reply(key, { type: 'dismiss' });
+    });
   }
 }
 
@@ -420,7 +488,7 @@ function remove(key) {
   element.remove();
   cards.delete(key);
   const session = sessionOf(message);
-  if (notified.get(session) === key) {
+  if (notified.get(session)?.key === key) {
     unnotify(session);
     // Its notification had taken the place of that of an earlier request, which still waits.
     const [earlier] = [...cards].filter(([, c]) => c.message.type !== 'finished' && sessionOf(c.message) === session).at(-1) ?? [];
@@ -626,10 +694,14 @@ panel.addEventListener('click', (event) => {
 
 await listen('message', ({ payload }) => receive(payload));
 await listen('icon-moved', update);
-setInterval(update, 60_000); // sessions become idle, and leave the list, without any news
+setInterval(() => { tellWaiting(); update(); }, 60_000); // sessions become idle, and leave the list, without any news
 await listen('notification', ({ payload: session }) => {
-  if (cards.has(notified.get(session))) openSession(notified.get(session));
-  else if (waits.has(session)) goTo(liveSessions().get(session));
+  const key = notified.get(session)?.key;
+  if (cards.has(key)) openSession(key);
+  else if (key === session) {
+    const waiting = liveSessions().get(session);
+    if (waiting?.status === 'waiting') goTo(waiting);
+  }
 });
 await listen('open', () => (MAC && !hidden ? fold() : showEverything())); // a second click closes it, as with a menu
 update();
