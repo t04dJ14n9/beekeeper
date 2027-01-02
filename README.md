@@ -1,19 +1,37 @@
 # Beekeeper: Notifier for Agent Swarms
 
-**Manage many agents with VS Code's own notifications.** Beekeeper tells you when a Claude Code, Codex or Cursor CLI session finishes or needs you, and takes you there in one click. Local and over SSH, on Windows and macOS.
+**Get notified in VS Code when an agent finishes or needs you.** Click **Open** to jump to the right chat, terminal or tmux pane, even in another window. On macOS and Windows, Beekeeper tracks Claude Code, Codex and Cursor Agent CLI (`cursor-agent`) locally and over Remote-SSH.
 
-![The list of sessions in light and dark: a request to allow or deny, and four other sessions](docs/images/themes.png)
+[Install from the VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=t04dj14n9.beekeeper) · [Set up hooks](#with-vs-code) · [Agent support](#what-works-with-what)
 
-*Made-up sessions, shown with the optional menu bar icon.*
+![VS Code shows a question about payment retries and a finished Codex task. Each notification has its own Open button.](docs/images/vscode.png)
 
-## Features
+## Find a session
 
-- **Notified in VS Code.** A session that finishes, stops or asks for something shows as a VS Code notification. Click **Open** to go to its terminal, tmux pane or chat, in whichever window it is. An unanswered request takes priority over a completion from the same session.
-- **Every session in the status bar.** `2/5` there means that two of five have something for you. Click it for the list, those that need you first, and pick one to go straight to it: Claude Code and Codex in terminals, tmux or their extensions, and Cursor CLI, on this computer and on your SSH hosts. If its window or terminal is closed, Beekeeper opens it again and resumes the session in its extension or terminal. A session is active for 5 hours after it last did something, then idle. After 24 hours it is left out until it does something again.
-- **Answers in place.** **Beekeeper: Show Sessions** opens a small window where you allow, deny or pick an option, without leaving what you are doing.
-- **Quiet.** No icon, no sound, and the list never opens by itself.
+Click the status bar count to search by session, project or host. Here, two of five sessions have updates. Watch the count change from `2/5` to `3/5` as **Add receipt emails** moves from **Working** to **Finished**.
 
-Beekeeper tries to stay quiet for the chat, terminal or tmux pane you’re watching, including `cursor-agent` in a VS Code terminal. This is best effort. If a chat may be in the side bar, Beekeeper keeps its result in the list and still alerts you to requests. If you leave a visible request unanswered and switch away, it alerts you then. In tmux, `set -s focus-events on` in `~/.tmux.conf` helps. Attach again after you add it.
+![The selected Cursor session moves from Working to Finished and the status bar count changes from 2/5 to 3/5.](docs/images/sessions.gif)
+
+Pick a session to go to it. If you closed its window or terminal, Beekeeper tries to reopen it and resume the session. After 5 hours without activity, a session becomes idle. After 24 hours, it leaves the list.
+
+## Answer from a card
+
+Run **Beekeeper: Show Sessions** from the Command Palette or click the speech bubbles in the session list. You can answer Claude Code questions and approve or deny commands from Claude Code and Codex. Click a finished task to read its result.
+
+<p align="center">
+  <img src="docs/images/answer.gif" alt="Selecting exponential backoff in Claude Code, submitting the answer and expanding the test results." width="390">
+  <img src="docs/images/approval.png" alt="A Codex command with Allow, Deny and Open buttons above a checkout result." width="390">
+</p>
+
+*Screenshots and GIFs use sample sessions on macOS.*
+
+## When Beekeeper stays quiet
+
+Beekeeper tries to skip notifications for the chat, terminal or tmux pane you’re watching, including `cursor-agent` in a VS Code terminal. If you switch away from an unanswered request, Beekeeper alerts you then. A new result never replaces a pending request.
+
+Detection is best effort. If a chat might be visible in the side bar, Beekeeper keeps its result in the list and still alerts you to requests. For tmux, add `set -s focus-events on` to `~/.tmux.conf` and reattach.
+
+Sound and the menu bar or tray icon are off by default. The list opens only when you ask.
 
 ## Settings
 
